@@ -48,7 +48,7 @@ yq -e '.spec.versions[] | select(.name == "v1alpha2" and .served == true) |
 }
 ```
 
-Record the resolved chart/version and retain its matching procedure/release evidence with the installation configuration. Resume, operation and recovery use that recorded artifact, never resolve latest again mid-operation. Retain independently obtainable immutable charts/images, configuration, Paperless key, selected identity inputs and repository credentials independently of the source; the normalized local chart cache is disposable.
+Record the resolved chart/version and retain its matching procedure/release evidence with the installation configuration. Resume and operate each deployment or prepared recovery target using its recorded artifact; never resolve latest again mid-operation. Retain independently obtainable immutable charts/images, configuration, Paperless key, selected identity inputs and repository credentials independently of the source; the normalized local chart cache is disposable.
 
 ## Configure a new deployment
 
@@ -658,7 +658,7 @@ Use this ordered sequence for same-release recovery or the supported 3.3.0 → 3
 
 The Base profile uses the administrator-only Traefik review route below, while the package's ordinary ingress remains disabled. Supply a reviewer IPv4/CIDR distinguishable from ordinary clients; shared NAT/proxy addresses are unsuitable. Keep production outbound effects isolated and exclude direct-service or alternate-route bypass. Other environments must supply equivalent verified isolation. Source-provider loss also needs independently enforced retirement, including a returning predecessor; DNS/unreachability alone do not provide it.
 
-For a replacement upgrade, resolve latest stable once before interrupting a reachable source, then retain that target for the whole operation. Same-release recovery instead uses the independently retained source chart/version and its matching procedure. For a lost source, use independently retained installation context without calling its API:
+For a new replacement target, resolve latest stable once before interrupting a reachable source, check its supported source-data versions and retain that target for the whole operation. For a lost source, use independently retained installation context without calling its API:
 
 ```bash
 export TARGET_PACKAGE=paperless-replacement
