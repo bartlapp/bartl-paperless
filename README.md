@@ -4,7 +4,7 @@ Paperless over HTTPS with PostgreSQL, Redis, automatic initialization/reconstruc
 
 New deployment: follow the steps below. Existing deployment: [resume access](#resume-an-existing-deployment), then select an operation. Use workstation Bash, keep tracing off and stop at a failed command. Creation is not a replay or partial-state repair program.
 
-These procedures explicitly select **[`0.3.0-dev.10`](https://github.com/bartlapp/bartl-paperless/releases/tag/v0.3.0-dev.10)**. Use its release record for exact artifacts, qualification and limits; an unversioned Helm pull does not select prereleases.
+New installations resolve the latest stable chart through Helm. Use the procedure and release record matching that resolved version. This maintained procedure requires `paperless.bartl.sh/v1alpha2` with CR-owned `spec.running`; stable delivery of that interface is a prerequisite for continuing below, not a reason to substitute a prerelease silently.
 
 - [Install](#package-and-target), [resume](#resume-an-existing-deployment) and [operate](#stop-start-and-restart)
 - [Capture](#capture-publication-and-retry), [recover and update by replacement](#recovery-and-replacement-upgrade)
@@ -12,7 +12,7 @@ These procedures explicitly select **[`0.3.0-dev.10`](https://github.com/bartlap
 
 ## Package and target
 
-Package **0.3.0-dev.10** targets Paperless 3.3.1, PostgreSQL 17.6, Redis 8.2.1 and Restic 0.19.1 through API `paperless.bartl.sh/v1alpha2`. Updates replace the installation on independent storage; in-place package/native upgrades and predecessor Kubernetes-resource adoption are not supported. Format-2 complete database/file backups from Paperless **3.3.0 and 3.3.1** are supported inputs. The target automatically restores with the matching immutable runtime, then performs the native 3.3.0 → 3.3.1 transition when necessary. Both runtime digests ship in the selected chart. This transition updates the Tantivy search schema from 3 to 4; it is not a new Django database migration. Other source versions, downgrades and format-1 document exports are refused. Format-1 exports omit workflow execution history and cannot provide complete application-state recovery.
+The maintained package targets Paperless 3.3.1, PostgreSQL 17.6, Redis 8.2.1 and Restic 0.19.1 through API `paperless.bartl.sh/v1alpha2`. Updates replace the installation on independent storage; in-place package/native upgrades and predecessor Kubernetes-resource adoption are not supported. Format-2 complete database/file backups from Paperless **3.3.0 and 3.3.1** are supported inputs. The target automatically restores with the matching immutable runtime, then performs the native 3.3.0 → 3.3.1 transition when necessary. Both runtime digests ship in the selected chart. This transition updates the Tantivy search schema from 3 to 4; it is not a new Django database migration. Other source versions, downgrades and format-1 document exports are refused. Format-1 exports omit workflow execution history and cannot provide complete application-state recovery.
 
 Use the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#check-the-workstation) and a Linux amd64 single-node K3s profile with enforced NetworkPolicy, Traefik in kube-system and four ReadWriteOnce claims. Storage must support POSIX permissions, locks, atomic rename and fsync. Native setup needs root; ordinary services use UID 1000. One namespace holds one release named paperless and no unrelated workloads. The supported profile has one container, one Celery worker/thread and local-path storage, not HA or multi-node RWO placement. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies this profile.
 
@@ -28,7 +28,7 @@ Use direnv-hooked Bash and the prepared installation's cluster directory. For an
 cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1"
 ```
 
-At the next prompt, obtain the explicitly selected package. For an unpublished candidate, use the exact supplied archive and checksum through [candidate acquisition](#building-and-publishing), not the registry-download block:
+At the next prompt, resolve latest stable once. The interface check stops before installation configuration or cluster resources change if that release does not support this procedure. Unpublished-candidate acquisition belongs to the separate [maintainer procedure](#building-and-publishing), not this ordinary installation path:
 
 ```bash
 set -euo pipefail
@@ -36,13 +36,19 @@ umask 077
 kubectl --context "$KUBE_CONTEXT" get nodes,storageclass
 mkdir -p "$WORK_DIR/packages"
 CHART_STAGE=$(mktemp -d "$WORK_DIR/packages/.paperless.XXXXXX")
-export PACKAGE_VERSION=0.3.0-dev.10
-helm pull oci://ghcr.io/bartlapp/bartl-paperless --version "$PACKAGE_VERSION" --untar --untardir "$CHART_STAGE"
+helm pull oci://ghcr.io/bartlapp/bartl-paperless --untar --untardir "$CHART_STAGE"
 export PACKAGE_VERSION
 PACKAGE_VERSION=$(helm show chart "$CHART_STAGE/bartl-paperless" | yq -er '.version')
+printf 'Procedure: https://github.com/bartlapp/bartl-paperless/blob/v%s/README.md\nRelease: https://github.com/bartlapp/bartl-paperless/releases/tag/v%s\n' "$PACKAGE_VERSION" "$PACKAGE_VERSION"
+yq -e '.spec.versions[] | select(.name == "v1alpha2" and .served == true) |
+  .schema.openAPIV3Schema.properties.spec.properties.running.type == "boolean"' \
+  "$CHART_STAGE/bartl-paperless/crds/paperlessapplications.yaml" >/dev/null || {
+  printf '%s\n' 'Stop: latest stable does not provide the lifecycle interface required by this procedure. Use its matching procedure; stable delivery of the maintained interface is required to continue here.' >&2
+  exit 1
+}
 ```
 
-Retain the selected chart archive/checksum, its independently obtainable image digests, configuration, Paperless key, selected identity inputs and repository credentials independently of the source. Candidate bytes and qualification limits belong in the package's draft release; a candidate upload is not public release activation or acceptance.
+Record the resolved chart/version and retain its matching procedure/release evidence with the installation configuration. Resume, operation and recovery use that recorded artifact, never resolve latest again mid-operation. Retain independently obtainable immutable charts/images, configuration, Paperless key, selected identity inputs and repository credentials independently of the source; the normalized local chart cache is disposable.
 
 ## Configure a new deployment
 
@@ -195,7 +201,7 @@ Register that client at the provider and retain its client secret without a newl
 
 ### Compose with an existing Keycloak
 
-First install/resume and verify Keycloak through its [own release procedure](https://github.com/bartlapp/bartl-keycloak/blob/main/README.md), including DNS, TLS, credentials and useful login. Do not provision it again here. Supply its current nonsecret declaration file.
+First install/resume and verify Keycloak through the version-bound README matching its recorded package version; its [release records](https://github.com/bartlapp/bartl-keycloak/releases) own the applicable artifacts and limits. Include DNS, TLS, credentials and useful login. Do not provision it again here. Supply its current nonsecret declaration file.
 
 Starting condition: this consumer has no direct `oidc.issuer` override; composition selects the provider through `identityProvider`. Supply an authorized current master-realm administrator at `INSTALL_DIR/protected/keycloak-admin/{username,password}`, with usable `admin-cli` password grant and no interactive required actions. These credentials are preparation-only.
 
@@ -313,7 +319,7 @@ PAPERLESS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "
 
 #### Select a composed Restic repository
 
-Instead of the direct URL block, use a provider already operated through its [own release procedure](https://github.com/bartlapp/bartl-restic/blob/main/README.md). Starting condition: no direct `backup.repository` override and an admitted dedicated repository. Read its current declaration file:
+Instead of the direct URL block, use a provider already operated through the version-bound README matching its recorded package version; see its [release records](https://github.com/bartlapp/bartl-restic/releases). Starting condition: no direct `backup.repository` override and an admitted dedicated repository. Read its current declaration file:
 
 ```bash
 export RESTIC_DEPLOYMENT=restic
@@ -338,7 +344,7 @@ Declarations select the repository; they do not create it or prove its protectio
 
 #### Supply repository credentials
 
-For either selection, [Restic's application handoff](https://github.com/bartlapp/bartl-restic/blob/main/README.md#connect-an-application) supplies compatible files; equivalent external credentials also suffice.
+For either selection, use “Connect an application” in the Restic README matching the provider's recorded package version for its credential handoff; its [release records](https://github.com/bartlapp/bartl-restic/releases) identify applicable artifacts and limits. Equivalent external credentials also suffice.
 
 Supply repository/reader/ and repository/writer/ under INSTALL_DIR, each with password (the same repository encryption key), username, restPassword and optional ca.crt. Restore the retained files for existing history; do not regenerate them. Reader may manage native locks, not backup contents; writer is append-only. Admin credentials stay with the backup service. Create runtime copies:
 
@@ -652,16 +658,22 @@ Use this ordered sequence for same-release recovery or the supported 3.3.0 → 3
 
 The Base profile uses the administrator-only Traefik review route below, while the package's ordinary ingress remains disabled. Supply a reviewer IPv4/CIDR distinguishable from ordinary clients; shared NAT/proxy addresses are unsuitable. Keep production outbound effects isolated and exclude direct-service or alternate-route bypass. Other environments must supply equivalent verified isolation. Source-provider loss also needs independently enforced retirement, including a returning predecessor; DNS/unreachability alone do not provide it.
 
-Before interrupting a reachable source, acquire the selected replacement package (or exact supplied candidate archive). For a lost source, use independently retained installation context without calling its API:
+For a replacement upgrade, resolve latest stable once before interrupting a reachable source, then retain that target for the whole operation. Same-release recovery instead uses the independently retained source chart/version and its matching procedure. For a lost source, use independently retained installation context without calling its API:
 
 ```bash
 export TARGET_PACKAGE=paperless-replacement
 mkdir -p "$WORK_DIR/packages"
 TARGET_STAGE=$(mktemp -d "$WORK_DIR/packages/.paperless.XXXXXX")
-export TARGET_PACKAGE_VERSION=0.3.0-dev.10
-helm pull oci://ghcr.io/bartlapp/bartl-paperless --version "$TARGET_PACKAGE_VERSION" --untar --untardir "$TARGET_STAGE"
+helm pull oci://ghcr.io/bartlapp/bartl-paperless --untar --untardir "$TARGET_STAGE"
 export TARGET_PACKAGE_VERSION
 TARGET_PACKAGE_VERSION=$(helm show chart "$TARGET_STAGE/bartl-paperless" | yq -er '.version')
+printf 'Target procedure: https://github.com/bartlapp/bartl-paperless/blob/v%s/README.md\nTarget release: https://github.com/bartlapp/bartl-paperless/releases/tag/v%s\n' "$TARGET_PACKAGE_VERSION" "$TARGET_PACKAGE_VERSION"
+yq -e '.spec.versions[] | select(.name == "v1alpha2" and .served == true) |
+  .schema.openAPIV3Schema.properties.spec.properties.running.type == "boolean"' \
+  "$TARGET_STAGE/bartl-paperless/crds/paperlessapplications.yaml" >/dev/null || {
+  printf '%s\n' 'Stop: target stable does not provide the required lifecycle interface. Use its matching procedure; do not interrupt the source.' >&2
+  exit 1
+}
 MATCHING_PACKAGE=$(yq -o=json '.packages // {}' "$VALUES" |
   jq -r --arg version "$TARGET_PACKAGE_VERSION" '[to_entries[] |
     select(.value.chart == "oci://ghcr.io/bartlapp/bartl-paperless" and .value.version == $version) | .key][0] // empty')
