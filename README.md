@@ -4,7 +4,7 @@ Paperless over HTTPS with PostgreSQL, Redis, automatic initialization/reconstruc
 
 New deployment: follow the steps below. Existing deployment: [resume access](#resume-an-existing-deployment), then select an operation. Use workstation Bash, keep tracing off and stop at a failed command. Creation is not a replay or partial-state repair program.
 
-These procedures select the published **prerelease `0.3.0-dev.10`**. Its [release record](https://github.com/bartlapp/bartl-paperless/releases/tag/v0.3.0-dev.10) owns selected-profile acceptance, exact artifacts and limits. Public acquisition is verified; publication did not include a new live installation. Helm's unversioned latest selection still selects the older stable release, so the commands below select this prerelease explicitly.
+These procedures explicitly select **[`0.3.0-dev.10`](https://github.com/bartlapp/bartl-paperless/releases/tag/v0.3.0-dev.10)**. Use its release record for exact artifacts, qualification and limits; an unversioned Helm pull does not select prereleases.
 
 - [Install](#package-and-target), [resume](#resume-an-existing-deployment) and [operate](#stop-start-and-restart)
 - [Capture](#capture-publication-and-retry), [recover and update by replacement](#recovery-and-replacement-upgrade)
@@ -12,7 +12,7 @@ These procedures select the published **prerelease `0.3.0-dev.10`**. Its [releas
 
 ## Package and target
 
-Candidate **0.3.0-dev.10** targets Paperless 3.3.1, PostgreSQL 17.6, Redis 8.2.1 and Restic 0.19.1 through API `paperless.bartl.sh/v1alpha2`. Updates replace the installation on independent storage; in-place package/native upgrades and predecessor Kubernetes-resource adoption are not supported. Format-2 complete database/file backups from Paperless **3.3.0 and 3.3.1** are supported inputs. The target automatically restores with the matching immutable runtime, then performs the native 3.3.0 → 3.3.1 transition when necessary. Both runtime digests ship in the selected chart. This transition updates the Tantivy search schema from 3 to 4; it is not a new Django database migration. Other source versions, downgrades and format-1 document exports are refused. Format-1 exports omit workflow execution history and cannot provide complete application-state recovery; historical candidates and evidence remain separate.
+Package **0.3.0-dev.10** targets Paperless 3.3.1, PostgreSQL 17.6, Redis 8.2.1 and Restic 0.19.1 through API `paperless.bartl.sh/v1alpha2`. Updates replace the installation on independent storage; in-place package/native upgrades and predecessor Kubernetes-resource adoption are not supported. Format-2 complete database/file backups from Paperless **3.3.0 and 3.3.1** are supported inputs. The target automatically restores with the matching immutable runtime, then performs the native 3.3.0 → 3.3.1 transition when necessary. Both runtime digests ship in the selected chart. This transition updates the Tantivy search schema from 3 to 4; it is not a new Django database migration. Other source versions, downgrades and format-1 document exports are refused. Format-1 exports omit workflow execution history and cannot provide complete application-state recovery.
 
 Use the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#check-the-workstation) and a Linux amd64 single-node K3s profile with enforced NetworkPolicy, Traefik in kube-system and four ReadWriteOnce claims. Storage must support POSIX permissions, locks, atomic rename and fsync. Native setup needs root; ordinary services use UID 1000. One namespace holds one release named paperless and no unrelated workloads. The supported profile has one container, one Celery worker/thread and local-path storage, not HA or multi-node RWO placement. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies this profile.
 
@@ -28,7 +28,7 @@ Use direnv-hooked Bash and the prepared installation's cluster directory. For an
 cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1"
 ```
 
-At the next prompt, obtain the selected package. For an unpublished candidate, use the exact supplied archive and checksum through [candidate acquisition](#building-and-publishing), not the latest stable chart. Published 0.2.1 uses the old API and does not implement this procedure:
+At the next prompt, obtain the explicitly selected package. For an unpublished candidate, use the exact supplied archive and checksum through [candidate acquisition](#building-and-publishing), not the registry-download block:
 
 ```bash
 set -euo pipefail
@@ -371,7 +371,7 @@ For fresh initialization only, generate the independent Paperless key and databa
 
 For optional private/staging issuer trust, retain a complete PEM root bundle at `$INSTALL_DIR/protected/client-ca/ca-bundle.pem` before rendering configuration. This selects the native Requests `REQUESTS_CA_BUNDLE` for OIDC discovery, token exchange and userinfo. It **replaces**, rather than extends, Requests' certifi roots: include every root these clients must trust, including public roots when needed. Without that file, configuration generation leaves ordinary runtime trust unchanged. Do not set verification-disabling options or modify workstation/system trust.
 
-The separate optional client-CA Secret carries `ca-bundle.pem`; the configuration Secret contains only `REQUESTS_CA_BUNDLE=/configuration/ca-bundle.pem`. The chart declares its clientCA binding, derived from the configuration Secret name. Keeping PEM bytes out of the EnvFrom Secret avoids exporting a complete root bundle as an oversized environment variable. The controller mounts the CA Secret read-only for the application and native configuration-consuming Jobs. Missing/unreadable selected paths and invalid/untrusted bundles fail native HTTPS requests, never fall back to unverified TLS. This is application client configuration, not Paperless identity, its ingress certificate, Restic trust or library backup state. Retain the file independently with installation inputs, restore it before regenerating configuration on recovery, and retain both Secrets on reinstall. Restart the application after changing trust configuration.
+The separate optional client-CA Secret carries `ca-bundle.pem`; the configuration Secret contains only `REQUESTS_CA_BUNDLE=/configuration/ca-bundle.pem`. The chart declares its clientCA binding, derived from the configuration Secret name. Keeping PEM bytes out of the EnvFrom Secret avoids exporting a complete root bundle as an oversized environment variable. The controller mounts the CA Secret read-only for the application and native configuration-consuming Jobs. Missing/unreadable selected paths and invalid/untrusted bundles fail native HTTPS requests, never fall back to unverified TLS. This is application client configuration, not Paperless identity, its ingress certificate, Restic trust or library backup state. Retain the file independently with installation inputs and restore it before regenerating configuration on an independent recovery target. Restart the application after changing trust configuration.
 
 ### Render configuration
 
@@ -858,39 +858,9 @@ for pair in reader:backupReader writer:backupWriter; do
   kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$name" \
     --from-file="$INSTALL_DIR/repository/$directory/"
 done
-helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
-  --set-string deployment="$DEPLOYMENT" --set-string renderMode=configuration \
-  --show-only templates/configuration.yaml > "$INSTALL_DIR/configuration.yaml"
-CONFIG_SECRET=$(yq -er '.configuration[strenv(INSTANCE)].secretName' "$INSTALL_DIR/configuration.yaml")
-yq -o=json '.configuration[strenv(INSTANCE)]' "$INSTALL_DIR/configuration.yaml" > "$INSTALL_DIR/configuration.json"
-jq --rawfile secretKey "$INSTALL_DIR/protected/secret-key" \
-  --rawfile dbPassword "$INSTALL_DIR/protected/database-password" '
-  .environment + {PAPERLESS_SECRET_KEY: ($secretKey | rtrimstr("\n")), PAPERLESS_DBPASS: ($dbPassword | rtrimstr("\n"))}
-' "$INSTALL_DIR/configuration.json" > "$INSTALL_DIR/protected/environment.json"
-if jq -e '.oidc.clientSecretRequired == true' "$INSTALL_DIR/configuration.json" >/dev/null; then
-  jq --rawfile clientSecret "$INSTALL_DIR/protected/oidc-client-secret" '
-    .PAPERLESS_SOCIALACCOUNT_PROVIDERS |=
-      (fromjson | .openid_connect.APPS[0].secret = ($clientSecret | rtrimstr("\n")) | tojson)
-  ' "$INSTALL_DIR/protected/environment.json" > "$INSTALL_DIR/protected/environment-oidc.json"
-  mv "$INSTALL_DIR/protected/environment-oidc.json" "$INSTALL_DIR/protected/environment.json"
-fi
-if [ -e "$INSTALL_DIR/protected/client-ca/ca-bundle.pem" ] || [ -L "$INSTALL_DIR/protected/client-ca/ca-bundle.pem" ]; then
-  test -s "$INSTALL_DIR/protected/client-ca/ca-bundle.pem"
-  CLIENT_CA_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].clientCA.secretName' "$INSTALL_DIR/paperless-connections.yaml")
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$CLIENT_CA_SECRET" \
-    --from-file=ca-bundle.pem="$INSTALL_DIR/protected/client-ca/ca-bundle.pem" --dry-run=client -o yaml | \
-    kubectl --context "$KUBE_CONTEXT" apply --server-side --field-manager=paperless-preparation -f -
-  jq '
-    . + {REQUESTS_CA_BUNDLE: "/configuration/ca-bundle.pem"}
-  ' "$INSTALL_DIR/protected/environment.json" > "$INSTALL_DIR/protected/environment-ca.json"
-  mv "$INSTALL_DIR/protected/environment-ca.json" "$INSTALL_DIR/protected/environment.json"
-fi
-jq -n --arg name "$CONFIG_SECRET" --arg namespace "$NS" \
-  --slurpfile environment "$INSTALL_DIR/protected/environment.json" '{
-    apiVersion: "v1", kind: "Secret", type: "Opaque",
-    metadata: {name: $name, namespace: $namespace}, stringData: $environment[0]
-  }' | kubectl --context "$KUBE_CONTEXT" apply --server-side --field-manager=paperless-preparation -f -
 ```
+
+Run [Render configuration](#render-configuration) in this target's selected context using its prepared declarations and retained protected inputs. Continue below after that procedure; do not run its following first-time bootstrap step.
 
 Do not create a new bootstrap identity for restored state. For external TLS only, supply its target certificate/key and retain tls.managed: false:
 
@@ -1010,19 +980,7 @@ Require trusted HTTPS from the reviewer address and HTTP 403 from an independent
 
 From the allowed address, verify the selected point's expected documents, metadata, grants and the installation's agreed search/workflow behavior. Verify fresh local or selected OIDC login and retained API credentials; [token recovery](#oidc-mfa-and-token-recovery) is available if a consumer needs its existing credential delivered again. Complete the [records review](#records-after-restore) before affected use resumes. Ingest a permitted test document and verify processing/search/download. Review work must remain isolated from production effects; acceptance work does not authorize concurrent production.
 
-Return to the original target-administration terminal, with the target deployment's retained context still selected. The reviewer client needs no Kubernetes credentials. Publish the new work there; keep this administration terminal for the subsequent activation commands:
-
-```bash
-REQUEST="manual-$(date -u +%Y%m%dT%H%M%SZ)"
-kubectl --context "$KUBE_CONTEXT" -n "$NS" annotate paperlessapplication/paperless \
-  "paperless.bartl.sh/backup-request=$REQUEST" --overwrite
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
-  --for="jsonpath={.status.backup.request}=$REQUEST" --timeout=10m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
-  --for=jsonpath='{.status.backup.phase}'=Published --timeout=6h -o json > "$INSTALL_DIR/backup-result.json"
-jq -e --arg request "$REQUEST" '.status.backup |
-  .request == $request and .phase == "Published" and (.snapshotID | test("^[a-f0-9]{64}$"))' "$INSTALL_DIR/backup-result.json"
-```
+Return to the original target-administration terminal, with the target deployment's retained context still selected. Run [Capture, publication and retry](#capture-publication-and-retry) there to publish the new work; keep this administration terminal for the subsequent activation commands. The reviewer client needs no Kubernetes credentials.
 
 Require this capture to include the new work. The maintainer's exhaustive synthetic-library fixtures are not required for each recovery; useful restored behavior, new work and a subsequent usable backup are.
 
@@ -1088,6 +1046,8 @@ Omit `--reset`/`-r`: default `get_or_create` returns an existing token without r
 
 The consistent point is one native PostgreSQL custom-format dump plus owned application files, format-2 inventory, hashes, logical identity and source version, published under one complete Restic snapshot. Database and files are captured while all native writers remain stopped: capture closes intake, stops scheduler/consumer, settles worker queues, ends writer descendants and waits for database sessions. A complete dump alone is not a consistent application point. Residual pending/started intake or scratch inputs prevent successful capture; queues are never purged to manufacture success.
 
+Worker replacement, task revocation and warm shutdown alone do not establish completed work or writer/descendant termination. The package therefore settles work before capture and explicitly checks termination; it does not add task replay or reconciliation to native startup.
+
 | Mutable state | Capture and reconstruction boundary |
 | --- | --- |
 | PostgreSQL metadata, document versions/relationships, users/passwords/groups/grants, workflow definitions and execution history, task outcomes, settings, social identity and MFA authenticators | Native `pg_dump`/`pg_restore`, then automatic native migrations. All application tables and native timestamp precision are retained. Audit history includes what the source actually recorded; capture does not create missing history. |
@@ -1099,6 +1059,8 @@ The consistent point is one native PostgreSQL custom-format dump plus owned appl
 | Capture staging and local binding/transition records | Target-local coordination and publication retry, excluded from reconstructed application state. The package's `bartl_binding` table is excluded from the dump; the target creates its own database/file binding. Replacement never copies predecessor operation records, runtime intent or Kubernetes ownership. |
 
 The profile covers API/browser intake and metadata-assignment workflows. Mail polling, remote OCR/AI, custom scripts, external-effect workflows, shared databases/brokers and optional DB read caching are not implicitly qualified. PostgreSQL and Redis are dedicated owned components. Full database preservation removes export-specific token/session omissions and timestamp truncation; it does not recover changes after the selected point or establish Paperless-local MFA qualification.
+
+The controller binds native work to application/operation, Pod UID, container ID and execution UUID. Target-local locking, database/file binding and pending-transition markers exclude concurrent or ambiguous restore/capture. The s6 prerequisite runs before migrations/init-complete; upstream custom-init alone logs errors and continues. Ordinary running intent decides whether writers resume; an admitted backup combined with stopped intent drains through capture/publication before whole-application stop. Publication retries read the retained point without recreating writers. A failed read-only capture is a backup failure, not damaged application state, when native checks confirm the source remains intact. Unknown or unsettled state remains isolated. Ordinary start needs no cancellation operation. Target reconstruction never copies source-local authority or operation state.
 
 ## Source retention
 
@@ -1121,7 +1083,7 @@ The selected archive ships the service interface and static defaults. Inputs und
 
 Connection rendering exposes HTTPS, OIDC/backup requests, credential bindings and storage claims. Configuration rendering exposes the configuration Secret environment. Protected values are added locally, never to VALUES. Refresh derived bindings after inputs change. Deployment selection validates namespace, Helm release and package version; its sole operational override is static `ingressEnabled`. Runtime intent has no installation-values copy.
 
-Exact-artifact qualification belongs in the existing release record. Earlier candidate results do not qualify changed paths in 0.3.0-dev.7; dev.6's active-ingestion capture failure remains attached to that candidate. Standalone acceptance remains separate from later coordinated multi-application qualification.
+The [release records](https://github.com/bartlapp/bartl-paperless/releases) own exact-artifact qualification, version-specific evidence reuse and consequential limits. Use the record matching the selected package. Standalone package operation is separate from additional coordinated multi-application qualification.
 
 ## Maintainer procedures and evidence
 
@@ -1212,27 +1174,10 @@ node tests/check-library.mjs verify /protected/library-inputs.json
 
 Only synthetic documents with titles beginning `Synthetic ` are allowed. Inputs contain `url`, `tokensFile` (admin/reader/denied test-role tokens), `expectedFile`, `fixturesDir`, `files` (route/file with optional actor/deniedActors), `searches` (query/ids with optional actor) and `readOnlyDocument`. Include required versions/renditions. Baseline precedes capture; verify follows each transition with recovered credentials. Keep inputs, tokens, expected state and raw output outside Git; retain exact artifacts, concise results and material limits in the existing release/integration record.
 
-On 27 November 2026, exact candidate `0.3.0-dev.9` passed both initialization branches (no repository and configured empty repository), native browser login, complete-state reconstruction and an injected read-only staging failure. The failed capture left the confirmed-intact source usable: existing data verified and a new document was ingested. After removing only the injected filesystem fault, a new atomic backup/stop request published a point and stopped the application without repair or unlock. Ordinary start succeeded without backup credentials; controller/component restarts had not undone the stop. A fresh namespace with independent claims then restored the new point, preserving seven document/version records, fourteen original/archive files, metadata, permissions, search, workflow, retained API tokens and the original browser session. Local checks passed the Go suite, 22 native tests and 15 checks against the exact chart archive.
-
-The same run exercised active-ingestion drain, lost-acknowledgement recovery, stopped publication retry and the native 3.3.0 → 3.3.1 transition on `0.3.0-dev.8`. Those cases were not rerun on `0.3.0-dev.9`. Candidate 8 exposed the intact-source failure-classification defect corrected in candidate 9; retain its evidence as version-specific, not as qualification of the replacement bytes. Exact artifacts, source identities and these limits belong in the respective unpublished draft releases. This run does not complete the full contract matrix or qualify fresh OIDC/MFA, HA or provider-loss recovery.
-
-A subsequent bounded dev.9 run exercised active/queued intake, durable runtime intent, independent component restarts, active capture, lost acknowledgement, stopped publication retry, failure isolation, native 3.3.0 → 3.3.1 reconstruction, fresh OIDC before and after reconstruction, and abandonment through confirmed target stop and ordinary source start. It also exposed a control-bookkeeping defect: stop classified a genuinely completed but unconsumed native preparation as interrupted and required replacement. Candidate dev.10 preserves the existing bound result before draining its execution evidence, without admitting new work under stop. The native images remain unchanged.
-
-Exact dev.10 qualification then proved completed-result retention across stop/controller restart/ordinary start without replay, while genuinely unfinished native preparation remained isolated. Its independent standalone target restored the final source point, preserved useful data and access controls, passed fresh OIDC with native client-CA trust, and accepted browser intake. Activation resumed from observed routes and resource identities after interruption. The returning predecessor remained stopped and was removed through the normal procedure. New work through ordinary production access yielded another complete point: 17 originals and the PostgreSQL archive were independently read back and verified.
-
-The [dev.10 candidate record](https://github.com/bartlapp/bartl-paperless/releases/tag/untagged-3fb4b1f6c6fee9fb034f) binds exact artifacts and procedure revisions to the applicable contract matrix, including explicitly versioned reuse for unchanged paths. The selected single-node profile is accepted; provider TOTP was not selected. This does not qualify Paperless-local MFA, HA, multi-node operation, provider-loss activation, external-effect workflows or the composed four-service installation, and does not publish a stable release. The historical unexplained TCP refusal remains an unresolved historical limitation; successful later runs do not diagnose it.
-
-Historical 0.1.0 runtime tests on 25 October 2026 restored after source-VM deletion, covering originals/versions, relationships, metadata, permissions, token reacquisition, search and another backup restored into fresh database/file/Redis storage. That export-only candidate had millisecond version-added timestamp precision; it does not qualify format-2 fidelity. Other historical package fault scenarios removed source installations/storage and primary repositories on one disposable K3s host; they do not establish host/provider-loss failover or cross-cluster fencing. The target was Debian 13 amd64, K3s v1.36.5+k3s1, cert-manager 1.21.3 and Helm 4.3.0; Podman 5.4.2 built images.
-
-Historical 0.1.0 chart archive SHA-256: `dc87e82d5350a4f31850ef801521f836e4567e8ecf81e3a7e319e7935e48dfa8`; OCI manifest: `ef2bf48e83bb7b919d85d36d18ad6191373e401c74f03c402e88c749d1601c0d`. These identify historical evidence, not a supported flat-values adoption path.
-
-Native observations on 24 October showed queued work surviving tested replacements, but interrupted active work did not settle within the observation window and revocation did not survive worker replacement. Warm shutdown did not independently prove writer/descendant termination. These findings justify settled-work capture, not replay/reconciliation. The experimental supervisor/scripts/chart/reconciliation code retired in `82e4357` is not the current design.
-
-The controller binds native work to application/operation, Pod UID, container ID and execution UUID. Target-local locking, database/file binding and pending-transition markers exclude concurrent or ambiguous restore/capture. The s6 prerequisite runs before migrations/init-complete; upstream custom-init alone logs errors and continues. Capture ends writer descendants and database sessions. Ordinary running intent decides whether writers resume; an admitted backup combined with stopped intent drains through capture/publication before whole-application stop. Publication retries read the retained point without recreating writers. A failed read-only capture is a backup failure, not damaged application state, when native checks confirm the source remains intact. Unknown or unsettled state remains isolated. Ordinary start needs no cancellation operation. Target reconstruction never copies source-local authority or operation state.
 
 ## Building and publishing
 
-Source/registry policy and authorization precede remote writes. Never reuse published versions, silently change existing visibility/access or rebuild after qualification. For chart-only changes, select a new chart version and retain the existing pinned runtime/controller images; package once and retain SHA256SUMS plus OCI/image identities with the release. Published 0.2.0 is immutable.
+Source/registry policy and authorization precede remote writes. Never reuse published versions, silently change existing visibility/access or rebuild after qualification. For chart-only changes, select a new chart version and retain the existing pinned runtime/controller images; package once and retain SHA256SUMS plus OCI/image identities with the release.
 
 Runtime changes require an authorized Linux amd64 builder with Podman, Skopeo, Helm, yq and sha256sum. Set the new chart version, then:
 
