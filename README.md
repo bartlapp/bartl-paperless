@@ -473,7 +473,7 @@ unset INITIAL_RUNNING INITIAL_REPLICAS
 The defaults above select an enabled target with one application replica. Select `false` or `0` here only if intentionally preparing a stopped target; no later Helm apply may reset that decision. The following Ready wait applies to the enabled, one-replica path. For an initially stopped target, inspect Stopped instead and use the ordinary start interface when ready. When sharing a cluster, verify the existing CRD schema against the selected archive and every installed controller before creation; an API name alone does not prove compatibility.
 
 ```bash
-helm install "$RELEASE" "$CHART" --kube-context "$KUBE_CONTEXT" -n "$NS" -f "$VALUES" \
+helm install "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless --for=condition=Ready --timeout=30m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json | \
@@ -586,13 +586,15 @@ Monitor staging, overdue/failed requests, capture age and required independent r
 
 Starting condition: a running, Ready deployment with capture/publication settled and no state-changing native work executing. Edit the intended retained configuration, then [prepare the chart-backed operation](#prepare-a-chart-backed-operation) to refresh declarations. Apply scheduling changes without changing run or routing intent:
 
+For a release created with SSA, first use the shared [same-version transition procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md#change-an-existing-ssa-release-to-client-side-updates) with `APPLICATION=paperlessapplication/paperless`.
+
 ```bash
-helm upgrade "$RELEASE" "$CHART" --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values --force-conflicts -f "$VALUES" \
+helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless --for=condition=Ready --timeout=30m
 ```
 
-`--force-conflicts` transfers the chart's static fields from the initial `kubectl-create` manager to Helm. The chart omits both runtime fields, so this does not authorize resetting live intent. Use the same static Helm command for a deliberately stopped deployment, then wait for Stopped rather than Ready; for an enabled zero-replica deployment, verify ApplicationStopped and available database/broker instead. Do not change package/native image selection in place.
+Client-side Helm updates patch static changes and removals against the previous release manifest. Both manifests omit runtime fields, preserving live intent without a field-manager handoff. This also changes an existing SSA release to client-side updates; compare live static settings with the rendered configuration first, because it does not repair previous omissions or arbitrary direct edits. Deliberate direct edits remain supported and require explicit restoration; do not rely on an unchanged Helm reapplication to undo them. Use the same static Helm command for a deliberately stopped deployment, then wait for Stopped rather than Ready; for an enabled zero-replica deployment, verify ApplicationStopped and available database/broker instead. Do not change package/native image selection in place.
 
 Use the dedicated version-transition and replacement procedures for those operations. Configuration changes do not repair failed state.
 
@@ -697,7 +699,7 @@ BACKUP_SCHEDULE=$(cat "$SOURCE_DIR/backup-schedule-before-operation")
 export BACKUP_SCHEDULE
 yq -i '.operations.deployments[strenv(DEPLOYMENT)].ingressEnabled = false |
   .services[strenv(INSTANCE)].backup.schedule = ""' "$VALUES"
-helm upgrade "$RELEASE" "$CHART" --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values --force-conflicts -f "$VALUES" \
+helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless --for=condition=Ready --timeout=30m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json | \
@@ -771,7 +773,7 @@ BACKUP_SCHEDULE=$(cat "$INSTALL_DIR/backup-schedule-before-operation")
 export BACKUP_SCHEDULE
 yq -i '.operations.deployments[strenv(DEPLOYMENT)].ingressEnabled = true |
   .services[strenv(INSTANCE)].backup.schedule = strenv(BACKUP_SCHEDULE)' "$VALUES"
-helm upgrade "$RELEASE" "$CHART" --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values --force-conflicts -f "$VALUES" \
+helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
   --for=condition=Ready --timeout=30m
@@ -903,7 +905,7 @@ dig @8.8.8.8 +short "$PAPERLESS_HOST" A
 The source is write-withdrawn and stopped, or independently prevented from serving and causing production effects. Run the one-time application-creation block in [Install and verify](#install-and-verify) using this target's context and explicit new runtime intent; then install with target routing still disabled:
 
 ```bash
-helm install "$RELEASE" "$CHART" --kube-context "$KUBE_CONTEXT" -n "$NS" -f "$VALUES" \
+helm install "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless --for=condition=Ready --timeout=30m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json | \
@@ -1007,7 +1009,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" delete ingress/paperless-review --wai
 kubectl --context "$KUBE_CONTEXT" -n "$NS" delete middleware/paperless-review
 yq -i '.operations.deployments[strenv(DEPLOYMENT)].ingressEnabled = true |
   .services[strenv(INSTANCE)].backup.schedule = strenv(BACKUP_SCHEDULE)' "$VALUES"
-helm upgrade "$RELEASE" "$CHART" --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values --force-conflicts -f "$VALUES" \
+helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless --for=condition=Ready --timeout=10m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json |
