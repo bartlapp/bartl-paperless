@@ -39,7 +39,7 @@ CHART_STAGE=$(mktemp -d "$WORK_DIR/packages/.paperless.XXXXXX")
 helm pull oci://ghcr.io/bartlapp/bartl-paperless --untar --untardir "$CHART_STAGE"
 export PACKAGE_VERSION
 PACKAGE_VERSION=$(helm show chart "$CHART_STAGE/bartl-paperless" | yq -er '.version')
-printf 'Procedure: https://github.com/bartlapp/bartl-paperless/blob/v%s/README.md\nRelease: https://github.com/bartlapp/bartl-paperless/releases/tag/v%s\n' "$PACKAGE_VERSION" "$PACKAGE_VERSION"
+printf 'Release and matching procedure: https://github.com/bartlapp/bartl-paperless/releases/tag/v%s\n' "$PACKAGE_VERSION"
 yq -e '.spec.versions[] | select(.name == "v1alpha2" and .served == true) |
   .schema.openAPIV3Schema.properties.spec.properties.running.type == "boolean"' \
   "$CHART_STAGE/bartl-paperless/crds/paperlessapplications.yaml" >/dev/null || {
@@ -48,7 +48,7 @@ yq -e '.spec.versions[] | select(.name == "v1alpha2" and .served == true) |
 }
 ```
 
-Record the resolved chart/version and retain its matching procedure/release evidence with the installation configuration. Resume and operate each deployment or prepared recovery target using its recorded artifact; never resolve latest again mid-operation. Retain independently obtainable immutable charts/images, configuration, Paperless key, selected identity inputs and repository credentials independently of the source; the normalized local chart cache is disposable.
+Record the resolved chart/version and retain its matching procedure/release evidence with the installation configuration. The release record links the applicable procedure, including documentation corrections published without changing runtime artifacts. Resume and operate each deployment or prepared recovery target using its recorded artifact; never resolve latest again mid-operation. Retain independently obtainable immutable charts/images, configuration, Paperless key, selected identity inputs and repository credentials independently of the source; the normalized local chart cache is disposable.
 
 ## Configure a new deployment
 
