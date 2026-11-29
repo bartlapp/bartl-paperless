@@ -1074,6 +1074,12 @@ The profile covers API/browser intake and metadata-assignment workflows. Mail po
 
 The controller binds native work to application/operation, Pod UID, container ID and execution UUID. Target-local locking, database/file binding and pending-transition markers exclude concurrent or ambiguous restore/capture. The s6 prerequisite runs before migrations/init-complete; upstream custom-init alone logs errors and continues. Ordinary running intent decides whether writers resume; an admitted backup combined with stopped intent drains through capture/publication before whole-application stop. Publication retries read the retained point without recreating writers. A failed read-only capture is a backup failure, not damaged application state, when native checks confirm the source remains intact. Unknown or unsettled state remains isolated. Ordinary start needs no cancellation operation. Target reconstruction never copies source-local authority or operation state.
 
+### Native startup repetition: unresolved simplification
+
+[`prepare()`](runtime/native.py) runs native folder preparation, compatibility checks, migration and conditional reindex before binding successful state. The [image](Dockerfile) then retains upstream s6 startup, which runs native migration/index preparation again. Native dependency ordering is not the open question; preserving the durable failure/completion boundary with only one execution is.
+
+A possible simplification is native s6 transition execution with package admission before it and completion recorded afterward. Keep the present sequence until a targeted experiment with the pinned image demonstrates that interrupted or failed migration/reindex remains isolated across container and controller restart, while successful startup opens access without another release command. Include the supported index-changing data transition. This is an unresolved implementation question, not an operator workaround or permission to remove transition markers.
+
 ## Source retention
 
 Confirm completed ingestion and a readable original. Keep its source until a capture containing it has been published, verified and protected against the failure declared in the retained installation inputs. If that protection requires a secondary, primary publication alone is insufficient; use the backup service's result to establish protection. Paper, email or a device suffices if it survives that failure; otherwise retain a durable holding copy, not a new intake service or receipt ledger.
