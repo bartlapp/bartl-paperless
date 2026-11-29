@@ -658,7 +658,9 @@ Unavailable observation blocks dependent management work but does not revoke est
 
 Use this ordered sequence for same-release recovery or the supported 3.3.0 → 3.3.1 replacement. Supply an independent target cluster/namespace, four empty claims, retained Paperless key/client inputs, a usable repository and an authorized recovery point. Source and target share VALUES and logical instance, not storage or deployment intent.
 
-The Base profile uses the administrator-only Traefik review route below, while the package's ordinary ingress remains disabled. Supply a reviewer IPv4/CIDR distinguishable from ordinary clients; shared NAT/proxy addresses are unsuitable. Keep production outbound effects isolated and exclude direct-service or alternate-route bypass. Other environments must supply equivalent verified isolation. Source-provider loss also needs independently enforced retirement, including a returning predecessor; DNS/unreachability alone do not provide it.
+The Base profile uses the administrator-only Traefik review route below, while the package's ordinary ingress remains disabled. Supply a reviewer IPv4/CIDR distinguishable from ordinary clients; shared NAT/proxy addresses are unsuitable. Keep production outbound effects isolated and exclude direct-service or alternate-route bypass. Other environments must supply equivalent verified isolation.
+
+Apply the contract's [responsibility boundaries](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#responsibility-boundaries) and [operator-owned service activation](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#service-authority-and-promotion), including source-loss recovery and returning-source handling. The target reconstructs without discovering, contacting or retiring the source; source exclusion is not established by target Ready.
 
 For a new replacement target, resolve latest stable once before interrupting a reachable source, check its supported source-data versions and retain that target for the whole operation. For a lost source, use independently retained installation context without calling its API:
 
@@ -1122,7 +1124,9 @@ node tests/chart.mjs
 The client-CA regression uses an ephemeral local HTTPS server to check native Requests GET/POST, unchanged default rejection, hostname enforcement and missing/invalid bundles. Its dependency pins match the supported 3.3.1 upstream lock. It does not qualify a running OIDC service; repeat fresh OIDC login against the selected complete bundle using the exact candidate controller/runtime artifacts.
 
 
-Qualify exact artifacts through every applicable [contract case](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#supported-configuration-and-catalogue-evidence): both initialization branches, restart without backup access, durable intent under static changes/controller restart, independent component restart, whole stop, consistent capture, independent reconstruction, new work and reconstruction of its next point, native search-schema transition, observation/lookup/integrity/native failures, publication retry, conflicting/stale work, persistent interrupted-transition isolation and independent-target retry. Exercise foreign-state protection and operator authority transfer, stale access, returning-source behavior and interrupted activation. Verify original/version/rendition bytes, metadata, grants, workflows and search, not merely Ready or login. Qualify selected OIDC/MFA where used; local authentication needs no Keycloak.
+Qualify exact artifacts through every applicable [contract case](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#supported-configuration-and-catalogue-evidence): both initialization branches, restart without backup access, durable intent under static changes/controller restart, independent component restart, whole stop, consistent capture, source-independent reconstruction, new work and reconstruction of its next point, native search-schema transition, observation/lookup/integrity/native failures, publication retry, conflicting/stale work, persistent interrupted-transition isolation, independent-target retry and foreign-state protection. Verify original/version/rendition bytes, metadata, grants, workflows and search, not merely Ready or login. Qualify selected OIDC/MFA where used; local authentication needs no Keycloak.
+
+Operator cutover, returning-source handling and interrupted production activation follow the contract's [service-authority boundary](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#service-authority-and-promotion); they are not blanket package-acceptance cases. Package qualification still exercises its own stop, status, failure and retry behavior above.
 
 For the workflow-history regression, ingest a synthetic document titled `Synthetic workflow history`. From the package checkout run preparation against the source, then capture and reconstruct through the package. Run verification against the reconstructed target without changing its workflow history:
 
@@ -1248,7 +1252,7 @@ For a new deployment, continue at **Configure a new deployment**. For replacemen
 tar -xzf "$CANDIDATE_ARCHIVE" -C "$TARGET_STAGE"
 ```
 
-Continue with the following `TARGET_PACKAGE_VERSION` derivation and package selection; keep all retirement and acceptance steps unchanged. This is candidate qualification, not public-release acceptance. Exercise the maintainer cases above, including fresh OIDC with the supplied CA bundle. After qualification passes, publish the same images under unused release tags and the unchanged chart:
+Continue with the following `TARGET_PACKAGE_VERSION` derivation and package selection; keep the operator's source-stop/access controls and application-acceptance steps unchanged. This is candidate qualification, not public-release acceptance. Exercise the maintainer cases above, including fresh OIDC with the supplied CA bundle. After qualification passes, publish the same images under unused release tags and the unchanged chart:
 
 ```bash
 RELEASE=$(yq -r '.version' "$OUT/chart/Chart.yaml")
