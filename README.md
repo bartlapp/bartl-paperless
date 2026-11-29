@@ -1216,7 +1216,7 @@ skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
 Verify each registry manifest against its retained `.digest` and retain the chart/checksums and exact source identity in the package's draft release before relying on remote custody. Candidate operators need the supplied archive and its independently retained checksum, not a builder directory or source checkout. Select the supplied file:
 
 ```bash
-export CANDIDATE_ARCHIVE=/absolute/path/to/supplied/bartl-paperless-0.3.0-dev.10.tgz
+export CANDIDATE_ARCHIVE=/absolute/path/to/supplied/bartl-paperless-0.3.0.tgz
 openssl dgst -sha256 "$CANDIDATE_ARCHIVE"
 ```
 
