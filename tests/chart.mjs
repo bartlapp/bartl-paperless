@@ -7,10 +7,9 @@ import {fileURLToPath} from 'node:url';
 const chart = process.env.PAPERLESS_CHART || fileURLToPath(new URL('../chart', import.meta.url));
 const helm = process.env.HELM || 'helm';
 const yq = process.env.YQ || 'yq';
-function render(values, {mode = 'deployment', release = 'paperless', namespace = 'default', deployment, inspectIngress = false} = {}) {
+function render(values, {mode = 'deployment', release = 'paperless', namespace = 'default', deployment} = {}) {
   const args = ['template', release, chart, '-n', namespace, '-f', '-', '--set-string', `renderMode=${mode}`];
   if (deployment) args.push('--set-string', `deployment=${deployment}`);
-  if (inspectIngress) args.push('--set', `operations.deployments.${deployment}.ingressEnabled=true`);
   return spawnSync(helm, args, {
     input: JSON.stringify(values), encoding: 'utf8', maxBuffer: 8 * 1024 * 1024,
   });
@@ -83,23 +82,31 @@ check('all modes derive current hostname and honor explicit override', () => {
   }
   delete v.dns; rejects(v); selected(v).hostname = 'records.example'; deployment(v);
 });
-check('managed TLS remains when ingress is disabled and external TLS opts out', () => {
-  const v = base(); selected(v).ingress = {enabled: false, className: 'edge', tlsSecret: 'records-tls'};
-  selected(v).tls = {acmeServer: 'https://acme-staging-v02.api.letsencrypt.org/directory'};
-  const {docs} = deployment(v);
-  const cert = docs.find(d => d.kind === 'Certificate'); const issuer = docs.find(d => d.kind === 'Issuer');
-  assert.deepEqual(cert.spec.dnsNames, ['paperless.acme.example']); assert.equal(cert.spec.secretName, 'records-tls');
-  assert.equal(cert.spec.issuerRef.name, issuer.metadata.name);
-  assert.equal(issuer.spec.acme.solvers[0].http01.ingress.ingressClassName, 'edge');
-  assert.equal(issuer.spec.acme.server, selected(v).tls.acmeServer);
-  assert.deepEqual(declaration(v).credentials.requirements.paperless.tls.sources, ['cert-manager']);
-  selected(v).tls.managed = false;
-  assert.equal(deployment(v).docs.some(d => ['Certificate', 'Issuer'].includes(d.kind)), false);
-  selected(v).ingress.enabled = true;
-  assert.deepEqual(declaration(v).credentials.requirements.paperless.tls.sources, ['external', 'recovered']);
-  selected(v).ingress.tlsSecret = ''; rejects(v);
-  selected(v).ingress.enabled = false; deployment(v);
-  selected(v).tls.managed = true; rejects(v);
+check('HTTPS consumes a supplied Secret with certificate preparation independent of ingress', () => {
+  const v = base(); selected(v).ingress = {className: 'edge', tlsSecret: 'records-tls'};
+  for (const enabled of [true, false]) {
+    selected(v).ingress.enabled = enabled;
+    const {spec, docs} = deployment(v);
+    assert.equal(spec.ingress.enabled, enabled);
+    assert.equal(spec.ingress.tlsSecret, 'records-tls');
+    assert.equal(docs.some(d => ['Certificate', 'Issuer', 'ClusterIssuer'].includes(d.kind)), false);
+    assert.equal(docs.some(d => d.apiVersion?.startsWith('cert-manager.io/')), false);
+    const d = declaration(v);
+    assert.deepEqual(d.credentials.requirements.paperless.tls.sources, ['external', 'recovered']);
+    assert.deepEqual(d.credentials.requirements.paperless.tls.keys, ['tls.crt', 'tls.key']);
+    assert.equal(d.credentials.bindings.paperless.tls.secretName, 'records-tls');
+    assert.equal(d.services.paperless.endpoints.https.hostname, 'paperless.acme.example');
+    assert.equal(Object.hasOwn(d.services.paperless.endpoints.https, 'tlsManaged'), false);
+    assert.equal(d.services.paperless.endpoints.https.ingressEnabled, enabled);
+  }
+  selected(v).ingress.tlsSecret = '';
+  for (const mode of ['deployment', 'connections', 'configuration']) rejects(v, {mode});
+});
+check('obsolete TLS settings are rejected in every render mode', () => {
+  for (const tls of [{}, {managed: true}, {managed: false}, {acmeServer: 'https://acme.example/directory'}, {issuer: 'external'}]) {
+    const v = base(); selected(v).tls = tls;
+    for (const mode of ['deployment', 'connections', 'configuration']) rejects(v, {mode});
+  }
 });
 check('offline declarations expose unresolved provider requirements and no resources', () => {
   const v = base(); selected(v).identityProvider = 'accounts'; selected(v).backup = {endpoint: 'archive'};
@@ -206,15 +213,17 @@ check('selected deployments apply only their own static routing without runtime 
     assert.equal(app.spec.ingress.enabled, ingressEnabled);
     const connections = declaration(v, {...options, release: 'paperless'});
     assert.equal(connections.services.records.endpoints.https.ingressEnabled, ingressEnabled);
+    assert.equal(connections.services.records.endpoints.https.hostname, app.spec.ingress.host);
+    assert.equal(connections.credentials.bindings.records.tls.secretName, app.spec.ingress.tlsSecret);
     assert.equal(connections.oidc.requests.records.clientId, 'records');
     assert.equal(connections.backup.requests.records.repository, 'rest:https://backup.example/records/');
     assert.equal(configuration(v, {...options, release: 'paperless'}).environment.PAPERLESS_URL, 'https://paperless.acme.example');
   }
   v.operations.deployments.source = {};
   assert.equal(declaration(v, {namespace: 'blue', release: 'paperless', deployment: 'source'}).services.records.endpoints.https.ingressEnabled, false);
-  const inspection = documents(render(v, {mode: 'connections', namespace: 'blue', deployment: 'source', inspectIngress: true}))[0];
-  assert.equal(inspection.services.records.endpoints.https.ingressEnabled, true);
-  assert.equal(declaration(v, {namespace: 'blue', release: 'paperless', deployment: 'source'}).services.records.endpoints.https.ingressEnabled, false);
+  const preparation = declaration(v, {namespace: 'blue', release: 'paperless', deployment: 'source'});
+  assert.equal(preparation.services.records.endpoints.https.ingressEnabled, false);
+  assert.equal(preparation.credentials.bindings.records.tls.secretName, 'paperless-tls');
 });
 check('deployment selection rejects wrong target, version, conflict and invalid selected intent', () => {
   const v = base();

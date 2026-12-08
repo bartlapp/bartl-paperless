@@ -4,7 +4,7 @@ Paperless over HTTPS with PostgreSQL, Redis, automatic initialization/reconstruc
 
 New deployment: follow the steps below. Existing deployment: [resume access](#resume-an-existing-deployment), then select an operation. Use workstation Bash, keep tracing off and stop at a failed command. Creation is not a replay or partial-state repair program.
 
-New installations resolve the latest stable chart through Helm. Use the procedure and release record matching that resolved version. This maintained procedure requires `paperless.bartl.sh/v1alpha2` with CR-owned `spec.running`; stable delivery of that interface is a prerequisite for continuing below, not a reason to substitute a prerelease silently.
+New installations resolve the latest stable chart through Helm. Use the procedure and release record matching that resolved version. This maintained procedure requires `paperless.bartl.sh/v1alpha2` with CR-owned `spec.running` and a Secret-only TLS chart interface; stable delivery of both interfaces is a prerequisite for continuing below, not a reason to substitute a prerelease silently. Older selected releases use their matching prior procedure.
 
 - [Install](#package-and-target), [resume](#resume-an-existing-deployment) and [operate](#stop-start-and-restart)
 - [Capture](#capture-publication-and-retry), [recover and update by replacement](#recovery-and-replacement-upgrade)
@@ -16,7 +16,7 @@ The maintained package targets Paperless 3.3.1, PostgreSQL 17.6, Redis 8.2.1 and
 
 Use the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#check-the-workstation) and a Linux amd64 single-node K3s profile with enforced NetworkPolicy, Traefik in kube-system and four ReadWriteOnce claims. Storage must support POSIX permissions, locks, atomic rename and fsync. Native setup needs root; ordinary services use UID 1000. One namespace holds one release named paperless and no unrelated workloads. The supported profile has one container, one Celery worker/thread and local-path storage, not HA or multi-node RWO placement. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies this profile.
 
-Supply its existing version-1 installation record, complete cluster/resource references and retained access. Default HTTPS uses cert-manager and public ports 80/443; external TLS is supported. API/browser intake and native metadata-assignment workflows are covered. Mail polling, remote OCR/AI, custom scripts and external-effect workflows need separate qualification. Do not override DJANGO_SETTINGS_MODULE or the controller-owned database/broker/concurrency topology.
+Supply its existing version-1 installation record, complete cluster/resource references and retained access. HTTPS consumes a prepared namespace-local Kubernetes TLS Secret; the chart does not issue certificates. API/browser intake and native metadata-assignment workflows are covered. Mail polling, remote OCR/AI, custom scripts and external-effect workflows need separate qualification. Do not override DJANGO_SETTINGS_MODULE or the controller-owned database/broker/concurrency topology.
 
 Before relying on the service, agree interruption/data loss, source retirement, backup protection/retention, staging headroom and alert ownership. Captures interrupt intake and retain complete database/file points without automatic pruning. Name the records-review owner and independently surviving evidence of later deletion/hold/access decisions. Complete database capture preserves native timestamp precision and security state at the selected point, not subsequent changes. Paperless-local MFA is not qualified; configured provider TOTP needs its own fresh-login check.
 
@@ -44,6 +44,11 @@ yq -e '.spec.versions[] | select(.name == "v1alpha2" and .served == true) |
   .schema.openAPIV3Schema.properties.spec.properties.running.type == "boolean"' \
   "$CHART_STAGE/bartl-paperless/crds/paperlessapplications.yaml" >/dev/null || {
   printf '%s\n' 'Stop: latest stable does not provide the lifecycle interface required by this procedure. Use its matching procedure; stable delivery of the maintained interface is required to continue here.' >&2
+  exit 1
+}
+jq -e '.definitions.service.properties | type == "object" and (has("tls") | not)' \
+  "$CHART_STAGE/bartl-paperless/interface.schema.json" >/dev/null || {
+  printf '%s\n' 'Stop: selected chart does not provide the Secret-only TLS interface required by this procedure. Use its matching prior procedure; do not continue installation here.' >&2
   exit 1
 }
 ```
@@ -144,41 +149,28 @@ dig @1.1.1.1 +short "$PAPERLESS_HOST" A
 dig @8.8.8.8 +short "$PAPERLESS_HOST" A
 ```
 
-Require authoritative/public answers reaching this ingress before ACME issuance. Default managed TLS uses Let's Encrypt production and cert-manager renewal. For **external TLS only**, set tls.managed: false before rendering and supply the certificate/key covering the declared hostname:
+Require authoritative/public answers reaching this ingress before activating production access. Certificate preparation does not require a published application route.
+
+### Prepare the TLS Secret
+
+Prepare the certificate before installing Paperless, including on an isolated recovery target with ingress disabled. The namespace already exists. Read the hostname and Secret binding from the selected chart's declarations:
 
 ```bash
-TLS_SECRET=$(helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
-  --set-string deployment="$DEPLOYMENT" --set-string renderMode=connections \
-  --set "operations.deployments.${DEPLOYMENT//./\\.}.ingressEnabled=true" \
-  --show-only templates/connections.yaml |
-  yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName')
+export TLS_HOST TLS_SECRET
+TLS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$INSTALL_DIR/paperless-connections.yaml")
+TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$INSTALL_DIR/paperless-connections.yaml")
+```
+
+For automated issuance and renewal, complete Base's [DNS-01 issuer preparation](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#prepare-dns-01-issuance) once per cluster, then follow [Prepare an application certificate](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#prepare-an-application-certificate) with `KUBE_CONTEXT`, `NS`, `TLS_HOST` and `TLS_SECRET` set in this workstation shell. That procedure creates the namespace-local certificate and waits for its Secret to be ready. If issuance is delayed, diagnose it through that shared procedure and finish it before continuing here; do not repeat application installation.
+
+Alternatively, supply an independently issued certificate and key covering `TLS_HOST`; this path does not require cert-manager:
+
+```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret tls "$TLS_SECRET" \
   --cert="$INSTALL_DIR/tls/fullchain.pem" --key="$INSTALL_DIR/tls/key.pem"
 ```
 
-This offline lookup asks for the future route's TLS binding; it does not change VALUES or apply an ingress. When the recorded deployment disables ingress, the explicit one-off render enables it solely to inspect a prospective external TLS binding. Preserve external ownership on subsequent upgrades. Disabling ingress omits access without disabling managed certificate preparation.
-
-### Diagnose delayed managed TLS
-
-If the managed-certificate wait times out, keep the selected deployment's administration context and inspect the existing issuance; do not repeat installation. After a DNS move, authoritative and public resolvers can reach the target while its cluster resolver still returns the predecessor:
-
-```bash
-kubectl --context "$KUBE_CONTEXT" -n "$NS" get certificate,certificaterequest,order,challenge -o yaml
-PAPERLESS_HOST=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o jsonpath='{.spec.ingress.host}')
-TLS_SECRET=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o jsonpath='{.spec.ingress.tlsSecret}')
-kubectl --context "$KUBE_CONTEXT" -n "$NS" exec deployment/paperless -c paperless -- \
-  uv run --no-project python -c 'import socket,sys; print(*sorted({r[4][0] for r in socket.getaddrinfo(sys.argv[1],443)}),sep="\n")' "$PAPERLESS_HOST"
-```
-
-For an HTTP-01 self-check reporting 404, compare those resolved addresses with the target ingress already established above. If they still name the predecessor, let the previously advertised DNS TTL expire; lowering the new record's TTL does not expire existing caches. During replacement, keep the source stopped and the target isolated. cert-manager retries the same challenge automatically. If the addresses already name the target, diagnose the reported challenge error rather than assuming a cache delay.
-
-Once the diagnosed cause is resolved, repeat only the certificate wait:
-
-```bash
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait "certificate/$TLS_SECRET" --for=condition=Ready --timeout=10m
-```
-
-Then continue immediately after the failed wait in installation or reconstruction. Do not copy the predecessor's certificate, change the issuer or disable TLS verification to bypass issuance.
+No chart mode or issuer setting is needed. Keep the Secret available independently of application lifecycle; Traefik adopts its certificate updates. Continue with dependency preparation for a new installation, or return to the recovery procedure that sent you here.
 
 ## Optional identity and backup
 
@@ -479,15 +471,9 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless -
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json | \
   jq -e '.metadata.generation as $g | .status.observedGeneration == $g and
     any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
-if yq -e '.services[strenv(INSTANCE)].endpoints.https.tlsManaged' "$INSTALL_DIR/paperless-connections.yaml" >/dev/null; then
-  TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$INSTALL_DIR/paperless-connections.yaml")
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" wait "certificate/$TLS_SECRET" --for=condition=Ready --timeout=10m
-fi
 curl --fail --silent --show-error --output /dev/null "$PAPERLESS_URL"
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o yaml
 ```
-
-A managed-certificate timeout follows [delayed TLS diagnosis](#diagnose-delayed-managed-tls), then resumes at HTTPS verification above.
 
 Require current-generation Ready and status.version matching the intended native version. Helm only waits for controller infrastructure. Startup observes owned state; absence selects the latest complete matching point, native database/file restore and supported migration. Lookup/integrity/identity failures never mean empty state. Existing-state restart needs no backup access.
 
@@ -658,6 +644,8 @@ Unavailable observation blocks dependent management work but does not revoke est
 
 Use this ordered sequence for same-release recovery or the supported 3.3.0 → 3.3.1 replacement. Supply an independent target cluster/namespace, four empty claims, retained Paperless key/client inputs, a usable repository and an authorized recovery point. Source and target share VALUES and logical instance, not storage or deployment intent.
 
+Keep an older source's `tls` settings unchanged through its final chart-backed operations. Target preparation below saves that TLS selection before removing the obsolete object from the shared service settings; abandonment restores it before rendering or upgrading the source chart.
+
 The Base profile uses the administrator-only Traefik review route below, while the package's ordinary ingress remains disabled. Supply a reviewer IPv4/CIDR distinguishable from ordinary clients; shared NAT/proxy addresses are unsuitable. Keep production outbound effects isolated and exclude direct-service or alternate-route bypass. Other environments must supply equivalent verified isolation.
 
 Apply the contract's [responsibility boundaries](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#responsibility-boundaries) and [operator-owned service activation](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#service-authority-and-promotion), including source-loss recovery and returning-source handling. The target reconstructs without discovering, contacting or retiring the source; source exclusion is not established by target Ready.
@@ -676,6 +664,11 @@ yq -e '.spec.versions[] | select(.name == "v1alpha2" and .served == true) |
   .schema.openAPIV3Schema.properties.spec.properties.running.type == "boolean"' \
   "$TARGET_STAGE/bartl-paperless/crds/paperlessapplications.yaml" >/dev/null || {
   printf '%s\n' 'Stop: target stable does not provide the required lifecycle interface. Use its matching procedure; do not interrupt the source.' >&2
+  exit 1
+}
+jq -e '.definitions.service.properties | type == "object" and (has("tls") | not)' \
+  "$TARGET_STAGE/bartl-paperless/interface.schema.json" >/dev/null || {
+  printf '%s\n' 'Stop: selected target chart does not provide the required Secret-only TLS interface. Use its matching prior procedure; do not interrupt the source.' >&2
   exit 1
 }
 MATCHING_PACKAGE=$(yq -o=json '.packages // {}' "$VALUES" |
@@ -757,9 +750,13 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" delete ingress/paperless-review --ign
 kubectl --context "$KUBE_CONTEXT" -n "$NS" delete middleware/paperless-review --ignore-not-found
 ```
 
-Return to the original source-administration terminal and [load the source's retained context](#load-retained-context), not the replacement deployment. Use ordinary start:
+Return to the original source-administration terminal and [load the source's retained context](#load-retained-context), not the replacement deployment. Restore any saved legacy TLS settings before a source chart-backed render or upgrade, then use ordinary start:
 
 ```bash
+if [ -f "$INSTALL_DIR/tls-before-replacement.yaml" ]; then
+  TLS_BEFORE_REPLACEMENT="$INSTALL_DIR/tls-before-replacement.yaml" \
+    yq -i '.services[strenv(INSTANCE)].tls = load(strenv(TLS_BEFORE_REPLACEMENT))' "$VALUES"
+fi
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch paperlessapplication/paperless \
   --type=merge -p '{"spec":{"running":true}}'
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
@@ -768,7 +765,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
 
 Start does not enable ingress or select the production route. It does not repair a genuinely incomplete restore/migration. The old point remains a historical backup, not proof of later source work; a later switch requires a new final capture.
 
-With the target confirmed stopped and the intact source Ready, [prepare the source's chart-backed operation](#prepare-a-chart-backed-operation). If DNS was moved, restore the hostname to the source ingress through [DNS and external TLS](#dns-and-external-tls), retaining its existing TLS configuration and credentials. Restore the source's ordinary route and saved schedule:
+With the target confirmed stopped and the intact source Ready, [prepare the source's chart-backed operation](#prepare-a-chart-backed-operation). If DNS was moved, restore the hostname to the source ingress, retaining its existing TLS Secret and issuer selection; use the source release's matching TLS procedure if repair is needed. Restore the source's ordinary route and saved schedule:
 
 ```bash
 BACKUP_SCHEDULE=$(cat "$INSTALL_DIR/backup-schedule-before-operation")
@@ -785,6 +782,7 @@ Verify the source's [native health and useful behavior](#verify-useful-behavior)
 
 ```bash
 rm "$INSTALL_DIR/backup-schedule-before-operation"
+rm -f "$INSTALL_DIR/tls-before-replacement.yaml"
 ```
 
 
@@ -792,6 +790,8 @@ rm "$INSTALL_DIR/backup-schedule-before-operation"
 ### Prepare the independent target
 
 Choose a fresh deployment/namespace and existing compatible target cluster. Preserve logical identity and static service settings. The selected destination package determines the native target and performs every required restore/migration step. Never copy source runtime intent, CR status, ownership annotations or controller operation records. Blue/green namespaces may coexist only with compatible cluster-wide APIs; an incompatible API requires an independent target cluster.
+
+The final source chart operation above is complete. Preserve any explicit legacy TLS selection once, then remove only that obsolete object before rendering the new target. Keep the saved file through target acceptance so an abandoned switch can restore the source.
 
 ```bash
 {
@@ -801,6 +801,11 @@ export TARGET_NAMESPACE=paperless-green
 export SOURCE_DEPLOYMENT SOURCE_DIR
 INSTANCE=$(yq -er '.deployments[strenv(SOURCE_DEPLOYMENT)].instance' "$VALUES")
 export INSTANCE
+if yq -e '.services[strenv(INSTANCE)] | has("tls")' "$VALUES" >/dev/null &&
+   [ ! -e "$SOURCE_DIR/tls-before-replacement.yaml" ]; then
+  (set -o noclobber; yq '.services[strenv(INSTANCE)].tls' "$VALUES" \
+    > "$SOURCE_DIR/tls-before-replacement.yaml")
+fi
 yq -e '.packages[strenv(TARGET_PACKAGE)] == null or
   (.packages[strenv(TARGET_PACKAGE)].version == strenv(TARGET_PACKAGE_VERSION) and
    .packages[strenv(TARGET_PACKAGE)].chart == "oci://ghcr.io/bartlapp/bartl-paperless")' "$VALUES" >/dev/null
@@ -812,7 +817,7 @@ yq -i '.deployments[strenv(DEPLOYMENT)] = {
 }) | .operations.deployments[strenv(DEPLOYMENT)] = {"ingressEnabled": false} |
   .services[strenv(INSTANCE)].backup.schedule = "" |
   del(.services[strenv(INSTANCE)].replicas, .services[strenv(INSTANCE)].running,
-      .services[strenv(INSTANCE)].version)' "$VALUES"
+      .services[strenv(INSTANCE)].version, .services[strenv(INSTANCE)].tls)' "$VALUES"
 TARGET_DIR="$WORK_DIR/clusters/$TARGET_CLUSTER/applications/$INSTANCE/deployments/$DEPLOYMENT"
 mkdir -p "$TARGET_DIR" "$WORK_DIR/packages/$TARGET_PACKAGE"
 (
@@ -878,21 +883,24 @@ done
 
 Run [Render configuration](#render-configuration) in this target's selected context using its prepared declarations and retained protected inputs. Continue below after that procedure; do not run its following first-time bootstrap step.
 
-Do not create a new bootstrap identity for restored state. For external TLS only, supply its target certificate/key and retain tls.managed: false:
+Do not create a new bootstrap identity for restored state. If legacy TLS settings were saved, inspect them before selecting target certificate preparation:
 
 ```bash
-TLS_SECRET=$(helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
-  --set-string deployment="$DEPLOYMENT" --set-string renderMode=connections \
-  --set "operations.deployments.${DEPLOYMENT//./\\.}.ingressEnabled=true" \
-  --show-only templates/connections.yaml |
-  yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName')
-kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret tls "$TLS_SECRET" \
-  --cert="$INSTALL_DIR/tls/fullchain.pem" --key="$INSTALL_DIR/tls/key.pem"
+if [ -f "$SOURCE_DIR/tls-before-replacement.yaml" ]; then
+  cat "$SOURCE_DIR/tls-before-replacement.yaml"
+  if yq -e '.managed != false' "$SOURCE_DIR/tls-before-replacement.yaml" >/dev/null; then
+    export ACME_SERVER
+    ACME_SERVER=$(yq -er '.acmeServer // "https://acme-v02.api.letsencrypt.org/directory"' \
+      "$SOURCE_DIR/tls-before-replacement.yaml")
+  fi
+fi
 ```
 
-Only this offline declaration lookup enables routing in its render inputs, so the chart emits the future TLS binding. The retained recovery ingress intent remains false; no route is applied.
+For legacy managed TLS, preserve this `ACME_SERVER` in the shared DNS-01 issuer procedure, including staging selection. If the target already has `letsencrypt-dns01`, compare its `spec.acme.server` with that selection before reuse; a mismatch requires an explicit CA decision, not an automatic issuer change. Legacy `managed: false` means only that the chart did not own issuance: retain the independently managed issuer or certificate supplier, including separately managed cert-manager where selected. Do not infer manual certificate supply or a different CA from that field. For a Secret-only source, likewise retain the installation's existing certificate-provider choice.
 
-Inspect the target ingress and point the authorized hostname to it. Require authoritative/public DNS and no conflicting AAAA before managed issuance; the application route remains disabled:
+Run [Prepare the TLS Secret](#prepare-the-tls-secret) in this target's context before installation using that selection. Its declarations retain the hostname and TLS binding while ingress remains disabled; no one-off ingress override or predecessor certificate copy is needed.
+
+Inspect the target ingress and point the authorized hostname to it. Require authoritative/public DNS and no conflicting AAAA before production activation; the application route remains disabled:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik -o wide
@@ -913,15 +921,9 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless -
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json | \
   jq -e '.metadata.generation as $g | .status.observedGeneration == $g and
     any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
-if yq -e '.services[strenv(INSTANCE)].endpoints.https.tlsManaged' "$INSTALL_DIR/paperless-connections.yaml" >/dev/null; then
-  TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$INSTALL_DIR/paperless-connections.yaml")
-  kubectl --context "$KUBE_CONTEXT" -n "$NS" wait "certificate/$TLS_SECRET" --for=condition=Ready --timeout=10m
-fi
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json > "$INSTALL_DIR/recovery-result.json"
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$INSTALL_DIR/target-pvc.json"
 ```
-
-A managed-certificate timeout follows [delayed TLS diagnosis](#diagnose-delayed-managed-tls), then resumes with the recovery-result and target-PVC records above. Keep ordinary access disabled.
 
 Inspect status.operation/status.operations and native Job results. Require the authorized repository/full snapshot, expected native version and independent PVC UIDs/backing volumes. Ready with an empty initialization is not recovery of expected history. Failure stays isolated; preserve diagnostics and use another independent empty target, never clear markers or replay an ambiguous restore.
 
@@ -935,7 +937,6 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" wait ingress/paperless --for=delete -
 kubectl --context "$KUBE_CONTEXT" get ingress --all-namespaces
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --set-string renderMode=connections \
-  --set "operations.deployments.${DEPLOYMENT//./\\.}.ingressEnabled=true" \
   --show-only templates/connections.yaml > "$INSTALL_DIR/review-connections.yaml"
 TLS_SECRET=$(yq -er '.credentials.bindings[strenv(INSTANCE)].tls.secretName' "$INSTALL_DIR/review-connections.yaml")
 INGRESS_CLASS=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.ingressClass' "$INSTALL_DIR/review-connections.yaml")
@@ -1105,9 +1106,9 @@ Where evidence is insufficient, keep affected access/processing closed and resol
 
 ## Configuration reference and qualification
 
-The selected archive ships the service interface and static defaults. Inputs under `services.<instance>` include hostname, claims.{storage,database,broker,staging}, configurationSecret, bootstrapSecret, identityProvider or oidc.issuer, optional OIDC clientId/providerId/name, ingress enabled/className/tlsSecret, tls managed/acmeServer and backup repository or endpoint, enabled, readerSecret/writerSecret, schedule/timeZone/drainSeconds. Unknown selected-service fields fail. `running`, `replicas` and native-version overrides are rejected; the selected package determines native code and supported transitions.
+The selected archive ships the service interface and static defaults. Inputs under `services.<instance>` include hostname, claims.{storage,database,broker,staging}, configurationSecret, bootstrapSecret, identityProvider or oidc.issuer, optional OIDC clientId/providerId/name, ingress enabled/className/tlsSecret and backup repository or endpoint, enabled, readerSecret/writerSecret, schedule/timeZone/drainSeconds. Unknown selected-service fields fail, including the obsolete `tls` object. `running`, `replicas` and native-version overrides are rejected; the selected package determines native code and supported transitions.
 
-Connection rendering exposes HTTPS, OIDC/backup requests, credential bindings and storage claims. Configuration rendering exposes the configuration Secret environment. Protected values are added locally, never to VALUES. Refresh derived bindings after inputs change. Deployment selection validates namespace, Helm release and package version; its sole operational override is static `ingressEnabled`. Runtime intent has no installation-values copy.
+Connection rendering exposes HTTPS, OIDC/backup requests, credential bindings and storage claims. The HTTPS hostname and TLS Secret binding remain available when ingress is disabled, so certificate preparation does not enable access. Configuration rendering exposes the configuration Secret environment. Protected values are added locally, never to VALUES. Refresh derived bindings after inputs change. Deployment selection validates namespace, Helm release and package version; its sole operational override is static `ingressEnabled`. Runtime intent has no installation-values copy.
 
 The [release records](https://github.com/bartlapp/bartl-paperless/releases) own exact-artifact qualification, version-specific evidence reuse and consequential limits. Use the record matching the selected package. Standalone package operation is separate from additional coordinated multi-application qualification.
 
@@ -1232,7 +1233,7 @@ skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
 Verify each registry manifest against its retained `.digest` and retain the chart/checksums and exact source identity in the package's draft release before relying on remote custody. Candidate operators need the supplied archive and its independently retained checksum, not a builder directory or source checkout. Select the supplied file:
 
 ```bash
-export CANDIDATE_ARCHIVE=/absolute/path/to/supplied/bartl-paperless-0.3.0.tgz
+export CANDIDATE_ARCHIVE=/absolute/path/to/supplied/bartl-paperless-0.4.0-rc.1.tgz
 openssl dgst -sha256 "$CANDIDATE_ARCHIVE"
 ```
 
@@ -1246,7 +1247,7 @@ export PACKAGE_VERSION
 PACKAGE_VERSION=$(helm show chart "$CHART_STAGE/bartl-paperless" | yq -er '.version')
 ```
 
-For a new deployment, continue at **Configure a new deployment**. For replacement, verify the selected candidate above, then replace only the `helm pull` command in [replacement acquisition](#recovery-and-replacement-upgrade) with:
+For a new deployment, run the lifecycle and Secret-only TLS interface checks in **Select cluster access and obtain the release**, then continue at **Configure a new deployment**. For replacement, verify the selected candidate above, then replace only the `helm pull` command in [replacement acquisition](#recovery-and-replacement-upgrade) with:
 
 ```bash
 tar -xzf "$CANDIDATE_ARCHIVE" -C "$TARGET_STAGE"

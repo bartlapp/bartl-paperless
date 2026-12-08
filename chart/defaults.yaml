@@ -16,9 +16,6 @@ bootstrapSecret: paperless-bootstrap
 oidc:
   providerId: keycloak
   name: Keycloak
-tls:
-  managed: true
-  acmeServer: https://acme-v02.api.letsencrypt.org/directory
 ingress:
   enabled: true
   className: traefik

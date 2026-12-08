@@ -117,7 +117,7 @@
 {{- if not (hasKey $service.oidc "clientId") -}}{{- $_ := set $service.oidc "clientId" $instance -}}{{- end -}}
 {{- include "paperless.validate" (dict "schema" $definitions.service "definitions" $definitions "value" $service "path" (printf "services.%s" $instance)) -}}
 {{- if and (hasKey $service.backup "endpoint") (hasKey $service.backup "repository") -}}{{- fail "Paperless backup must select endpoint or repository, not both" -}}{{- end -}}
-{{- if and (or $service.ingress.enabled $service.tls.managed) (not $service.ingress.tlsSecret) -}}{{- fail "Paperless ingress.tlsSecret is required for ingress or managed TLS" -}}{{- end -}}
+{{- if not $service.ingress.tlsSecret -}}{{- fail "Paperless ingress.tlsSecret is required for HTTPS certificate preparation" -}}{{- end -}}
 {{- if ne (len (uniq (values $service.claims))) 4 -}}{{- fail "Paperless claims must identify four distinct PVCs" -}}{{- end -}}
 {{- if and (hasKey $selected "oidc") (not (hasKey $service "identityProvider")) (not (hasKey $service.oidc "issuer")) -}}{{- fail "Standalone Paperless oidc requires issuer" -}}{{- end -}}
 {{- if and (hasKey $service "identityProvider") (hasKey $service.oidc "issuer") -}}{{- fail "Select identityProvider with a resolved binding or standalone oidc.issuer, not both" -}}{{- end -}}

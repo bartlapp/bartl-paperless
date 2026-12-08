@@ -27,12 +27,8 @@
   {{- $_ := set $bindings "backupReader" (dict "secretName" $backup.readerSecret) }}
   {{- $_ := set $bindings "backupWriter" (dict "secretName" $backup.writerSecret) }}
 {{- end }}
-{{- if or $service.ingress.enabled $service.tls.managed }}
-  {{- $sources := list "external" "recovered" }}
-  {{- if $service.tls.managed }}{{- $sources = list "cert-manager" }}{{- end }}
-  {{- $_ := set $requirements "tls" (dict "sources" $sources "keys" (list "tls.crt" "tls.key") "requiredFor" (list "httpsIngress")) }}
-  {{- $_ := set $bindings "tls" (dict "secretName" $service.ingress.tlsSecret) }}
-{{- end }}
+{{- $_ := set $requirements "tls" (dict "sources" (list "external" "recovered") "keys" (list "tls.crt" "tls.key") "requiredFor" (list "httpsIngress")) }}
+{{- $_ := set $bindings "tls" (dict "secretName" $service.ingress.tlsSecret) }}
 services:
   {{ $instance | quote }}:
     endpoints:
@@ -41,7 +37,6 @@ services:
         hostname: {{ $service.hostname | quote }}
         ingressEnabled: {{ $service.ingress.enabled }}
         ingressClass: {{ $service.ingress.className | quote }}
-        tlsManaged: {{ $service.tls.managed }}
 oidc:
   requests:
     {{ $instance | quote }}:

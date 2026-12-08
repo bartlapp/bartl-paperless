@@ -92,19 +92,6 @@
             }
           }
         },
-        "tls": {
-          "type": "object",
-          "additionalProperties": false,
-          "properties": {
-            "managed": {
-              "type": "boolean"
-            },
-            "acmeServer": {
-              "type": "string",
-              "pattern": "^https://[^ ]+$"
-            }
-          }
-        },
         "ingress": {
           "type": "object",
           "additionalProperties": false,
