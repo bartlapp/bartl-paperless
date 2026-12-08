@@ -152,6 +152,11 @@ check('backup eligibility does not activate an unbound deployment and explicit o
   assert.equal(eligible.backup.requests.paperless.enabled, true);
   assert.equal(eligible.backup.requests.paperless.repository, undefined);
   assert.deepEqual(eligible.credentials.requirements.paperless.backupReader.keys, ['password', 'username', 'restPassword']);
+  for (const role of ['backupReader', 'backupWriter']) {
+    assert.equal(eligible.credentials.requirements.paperless[role].access, 'append-only');
+    assert.equal(eligible.credentials.requirements.paperless[role].scope, 'repository');
+    assert.equal(eligible.credentials.bindings.paperless[role].secretName, 'paperless-backup');
+  }
   assert.deepEqual(deployment(v).spec.backup, {});
   selected(v).backup = {enabled: false};
   v.resolved = {backup: {bindings: {paperless: {repository: 'rest:https://old.example/paperless/'}}}};
@@ -164,12 +169,15 @@ check('backup eligibility does not activate an unbound deployment and explicit o
 check('external and resolved backup map unchanged controller API and disabled backup is empty', () => {
   const v = base(); selected(v).backup = {repository: 'rest:https://backup.example/paperless/', schedule: '0 3 * * *', timeZone: 'Europe/Berlin', drainSeconds: 600};
   let backup = deployment(v).spec.backup;
-  assert.deepEqual(backup, {repository: 'rest:https://backup.example/paperless/', readerSecret: 'paperless-backup-reader', writerSecret: 'paperless-backup-writer', schedule: '0 3 * * *', timeZone: 'Europe/Berlin', drainSeconds: 600});
+  assert.deepEqual(backup, {repository: 'rest:https://backup.example/paperless/', readerSecret: 'paperless-backup', writerSecret: 'paperless-backup', schedule: '0 3 * * *', timeZone: 'Europe/Berlin', drainSeconds: 600});
   configuration(v);
+  const bindings = declaration(v).credentials.bindings.paperless;
+  assert.equal(bindings.backupReader.secretName, backup.readerSecret);
+  assert.equal(bindings.backupWriter.secretName, backup.writerSecret);
   selected(v).backup = {endpoint: 'archive'};
-  v.resolved = {backup: {bindings: {paperless: {endpoint: 'archive', repository: 'rest:https://archive.example/paperless/', readerSecret: 'rest-reader', writerSecret: 'rest-writer'}, other: 'ignored'}}};
+  v.resolved = {backup: {bindings: {paperless: {endpoint: 'archive', repository: 'rest:https://archive.example/paperless/', readerSecret: 'rest-append-only', writerSecret: 'rest-append-only'}, other: 'ignored'}}};
   backup = deployment(v).spec.backup; assert.equal(backup.repository, 'rest:https://archive.example/paperless/');
-  assert.equal(backup.readerSecret, 'rest-reader'); assert.equal(backup.schedule, ''); assert.equal(backup.enabled, undefined); assert.equal(backup.endpoint, undefined);
+  assert.equal(backup.readerSecret, 'rest-append-only'); assert.equal(backup.writerSecret, backup.readerSecret); assert.equal(backup.schedule, ''); assert.equal(backup.enabled, undefined); assert.equal(backup.endpoint, undefined);
   selected(v).backup.readerSecret = 'custom-reader'; assert.equal(deployment(v).spec.backup.readerSecret, 'custom-reader');
   selected(v).backup.enabled = false; assert.deepEqual(deployment(v).spec.backup, {});
   assert.equal(declaration(v).backup.requests.paperless.enabled, false);

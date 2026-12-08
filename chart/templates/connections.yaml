@@ -22,7 +22,7 @@
 {{- end }}
 {{- if $requested }}
   {{- range $role, $boundary := dict "backupReader" "recovery" "backupWriter" "capture" }}
-    {{- $_ := set $requirements $role (dict "sources" (list "external" "recovered") "keys" (list "password" "username" "restPassword") "optionalKeys" (list "ca.crt") "requiredFor" (list $boundary)) }}
+    {{- $_ := set $requirements $role (dict "sources" (list "external" "recovered") "keys" (list "password" "username" "restPassword") "optionalKeys" (list "ca.crt") "access" "append-only" "scope" "repository" "requiredFor" (list $boundary)) }}
   {{- end }}
   {{- $_ := set $bindings "backupReader" (dict "secretName" $backup.readerSecret) }}
   {{- $_ := set $bindings "backupWriter" (dict "secretName" $backup.writerSecret) }}

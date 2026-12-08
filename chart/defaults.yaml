@@ -21,8 +21,8 @@ ingress:
   className: traefik
   tlsSecret: paperless-tls
 backup:
-  readerSecret: paperless-backup-reader
-  writerSecret: paperless-backup-writer
+  readerSecret: paperless-backup
+  writerSecret: paperless-backup
   schedule: ""
   timeZone: UTC
   drainSeconds: 300

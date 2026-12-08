@@ -338,14 +338,15 @@ Declarations select the repository; they do not create it or prove its protectio
 
 For either selection, use “Connect an application” in the Restic README matching the provider's recorded package version for its credential handoff; its [release records](https://github.com/bartlapp/bartl-restic/releases) identify applicable artifacts and limits. Equivalent external credentials also suffice.
 
-Supply repository/reader/ and repository/writer/ under INSTALL_DIR, each with password (the same repository encryption key), username, restPassword and optional ca.crt. Restore the retained files for existing history; do not regenerate them. Reader may manage native locks, not backup contents; writer is append-only. Admin credentials stay with the backup service. Create runtime copies:
+Supply one directory at `$INSTALL_DIR/repository/` with `password` (the independent repository encryption key), `username`, `restPassword` and optional `ca.crt`. Use one repository-scoped append-only transport credential for both backup and recovery. With native rest-server `--private-repos --append-only`, the username must equal the repository name (`paperless` in the URL above); compatible external endpoints may supply their own repository-scoped username. Restore retained inputs for existing history; do not regenerate them. Destructive maintenance uses separate filesystem access held by the backup operator, never an application credential. The `backupReader`/`backupWriter` bindings name operations, not different permissions; their defaults reference the same Secret. Explicit `backup.readerSecret`/`backup.writerSecret` bindings remain supported. Create each distinct declared Secret from the same input directory:
 
 ```bash
-for pair in reader:backupReader writer:backupWriter; do
-  directory=${pair%%:*}; role=${pair#*:}
-  name=$(ROLE="$role" yq -er '.credentials.bindings[strenv(INSTANCE)][strenv(ROLE)].secretName' "$INSTALL_DIR/paperless-connections.yaml")
+yq -r '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
+  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' \
+  "$INSTALL_DIR/paperless-connections.yaml" |
+while IFS= read -r name; do
   kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$name" \
-    --from-file="$INSTALL_DIR/repository/$directory/"
+    --from-file="$INSTALL_DIR/repository/"
 done
 ```
 
@@ -423,7 +424,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$BOOTSTRAP_SEC
 
 Keep protected files mode 0600, outside Git and independently available. The bootstrap account applies only to an empty installation, never restored state. Do not add controller-owned topology or custom-init/consume scripts to the configuration Secret. Reconstruction restores Paperless accounts, not the identity provider; retain that provider and client independently.
 
-Protected custody follows scope: `protected/secret-key`, `protected/oidc-client-secret` and `repository/{reader,writer}` identify the logical application and survive replacement. `protected/database-password`, bootstrap inputs and externally supplied `tls/` files serve the selected deployment; restore the required original inputs during recovery rather than running fresh generation. `protected/environment.json` is regenerated from those inputs. Keycloak administrator files are preparation-only, never application runtime credentials.
+Protected custody follows scope: `protected/secret-key`, `protected/oidc-client-secret` and `repository/` identify the logical application and survive replacement. `protected/database-password`, bootstrap inputs and externally supplied `tls/` files serve the selected deployment; restore the required original inputs during recovery rather than running fresh generation. `protected/environment.json` is regenerated from those inputs. Keycloak administrator files are preparation-only, never application runtime credentials.
 
 ### Change client CA trust
 
@@ -863,7 +864,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc
 cp -R "$SOURCE_DIR/protected" "$INSTALL_DIR/protected"
 ```
 
-The protected copy supplies the original Paperless key, database password and OIDC client secret, not source-local database/media or ownership annotations. For a surviving secondary, select its URL in backup.repository (or refresh the existing composed binding) and supply its actual reader/writer files in target repository/{reader,writer}. Preserve its destination snapshot identity rather than assuming primary IDs. For an unchanged surviving repository, restore the retained original repository files.
+The protected copy supplies the original Paperless key, database password and OIDC client secret, not source-local database/media or ownership annotations. For a surviving secondary, select its URL in backup.repository (or refresh the existing composed binding) and supply its repository-scoped append-only transport credential, retained encryption key and optional CA in target `repository/`, as described in [Supply repository credentials](#supply-repository-credentials). Preserve its destination snapshot identity rather than assuming primary IDs. For an unchanged surviving repository, restore the retained original repository files. Both operation bindings share one Secret by default; explicit bindings remain supported.
 
 Refresh declarations after the selected destination, prepare scoped Secrets and render target configuration:
 
@@ -873,11 +874,12 @@ helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
   --show-only templates/connections.yaml > "$INSTALL_DIR/paperless-connections.yaml"
 PAPERLESS_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$INSTALL_DIR/paperless-connections.yaml")
 PAPERLESS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$INSTALL_DIR/paperless-connections.yaml")
-for pair in reader:backupReader writer:backupWriter; do
-  directory=${pair%%:*}; role=${pair#*:}
-  name=$(ROLE="$role" yq -er '.credentials.bindings[strenv(INSTANCE)][strenv(ROLE)].secretName' "$INSTALL_DIR/paperless-connections.yaml")
+yq -r '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
+  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' \
+  "$INSTALL_DIR/paperless-connections.yaml" |
+while IFS= read -r name; do
   kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$name" \
-    --from-file="$INSTALL_DIR/repository/$directory/"
+    --from-file="$INSTALL_DIR/repository/"
 done
 ```
 
@@ -1233,7 +1235,7 @@ skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
 Verify each registry manifest against its retained `.digest` and retain the chart/checksums and exact source identity in the package's draft release before relying on remote custody. Candidate operators need the supplied archive and its independently retained checksum, not a builder directory or source checkout. Select the supplied file:
 
 ```bash
-export CANDIDATE_ARCHIVE=/absolute/path/to/supplied/bartl-paperless-0.4.0-rc.1.tgz
+export CANDIDATE_ARCHIVE=/absolute/path/to/supplied/bartl-paperless-0.4.0-rc.2.tgz
 openssl dgst -sha256 "$CANDIDATE_ARCHIVE"
 ```
 
