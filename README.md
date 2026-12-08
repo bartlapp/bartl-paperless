@@ -341,8 +341,8 @@ For either selection, use “Connect an application” in the Restic README matc
 Supply one directory at `$INSTALL_DIR/repository/` with `password` (the independent repository encryption key), `username`, `restPassword` and optional `ca.crt`. Use one repository-scoped append-only transport credential for both backup and recovery. With native rest-server `--private-repos --append-only`, the username must equal the repository name (`paperless` in the URL above); compatible external endpoints may supply their own repository-scoped username. Restore retained inputs for existing history; do not regenerate them. Destructive maintenance uses separate filesystem access held by the backup operator, never an application credential. The `backupReader`/`backupWriter` bindings name operations, not different permissions; their defaults reference the same Secret. Explicit `backup.readerSecret`/`backup.writerSecret` bindings remain supported. Create each distinct declared Secret from the same input directory:
 
 ```bash
-yq -r '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
-  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' \
+yq -r '.credentials.bindings[strenv(INSTANCE)] |
+  [.backupReader.secretName, .backupWriter.secretName] | unique | .[]' \
   "$INSTALL_DIR/paperless-connections.yaml" |
 while IFS= read -r name; do
   kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$name" \
@@ -874,8 +874,8 @@ helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
   --show-only templates/connections.yaml > "$INSTALL_DIR/paperless-connections.yaml"
 PAPERLESS_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$INSTALL_DIR/paperless-connections.yaml")
 PAPERLESS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$INSTALL_DIR/paperless-connections.yaml")
-yq -r '[.credentials.bindings[strenv(INSTANCE)].backupReader.secretName,
-  .credentials.bindings[strenv(INSTANCE)].backupWriter.secretName] | unique | .[]' \
+yq -r '.credentials.bindings[strenv(INSTANCE)] |
+  [.backupReader.secretName, .backupWriter.secretName] | unique | .[]' \
   "$INSTALL_DIR/paperless-connections.yaml" |
 while IFS= read -r name; do
   kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret generic "$name" \

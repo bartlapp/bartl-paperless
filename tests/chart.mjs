@@ -3,6 +3,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
+import {readFileSync} from 'node:fs';
 
 const chart = process.env.PAPERLESS_CHART || fileURLToPath(new URL('../chart', import.meta.url));
 const helm = process.env.HELM || 'helm';
@@ -165,6 +166,28 @@ check('backup eligibility does not activate an unbound deployment and explicit o
   assert.equal(disabled.credentials.bindings.paperless.backupReader, undefined);
   assert.equal(disabled.credentials.requirements.paperless.backupWriter, undefined);
   assert.deepEqual(deployment(v).spec.backup, {});
+});
+check('README credential loops yield unique declared Secret names without null', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const expressions = [...readme.matchAll(/yq -r '([^']*backupReader\.secretName[^']*)'/g)].map(match => match[1]);
+  assert.equal(expressions.length, 2, 'Exercise both installation and recovery loops');
+  for (const [backup, expected] of [
+    [{}, ['paperless-backup']],
+    [{readerSecret: 'custom-reader', writerSecret: 'custom-writer'}, ['custom-reader', 'custom-writer']],
+  ]) {
+    const v = base(); selected(v).backup = backup;
+    const rendered = render(v, {mode: 'connections'});
+    assert.equal(rendered.status, 0, rendered.stderr);
+    for (const expression of expressions) {
+      const result = spawnSync(yq, ['-r', expression], {
+        input: rendered.stdout, encoding: 'utf8', env: {...process.env, INSTANCE: 'paperless'},
+      });
+      assert.equal(result.status, 0, result.stderr);
+      const names = result.stdout.trim().split('\n');
+      assert.equal(names.includes('null'), false);
+      assert.deepEqual(names, expected);
+    }
+  }
 });
 check('external and resolved backup map unchanged controller API and disabled backup is empty', () => {
   const v = base(); selected(v).backup = {repository: 'rest:https://backup.example/paperless/', schedule: '0 3 * * *', timeZone: 'Europe/Berlin', drainSeconds: 600};
