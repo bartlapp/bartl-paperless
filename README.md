@@ -740,41 +740,22 @@ Require no source application, database, broker or native-Job Pods, including te
 
 For a lost source, select `SOURCE_DEPLOYMENT` and the independently recovered `SOURCE_DIR` without contacting it. Retain the original `backup.schedule` in `"$SOURCE_DIR/backup-schedule-before-operation"`; do not overwrite an existing interrupted operation's saved value with the temporarily empty schedule.
 
-For the inventory-backed path, retain the final source point and public identities before discarding receipts. Set `TARGET_DEPLOYMENT` to the approved target key once, and use that same key as `DEPLOYMENT` in target preparation. Set `RETIRED_AT` to the actual confirmed retirement time only after the drainage checks above. This recording block can also consume independently retained receipts from an already retired source; it does not stop or contact that source. Do not rerun it over an existing target observation; use retained-handoff readback below instead.
+Select the authorized full snapshot ID from the final source capture:
 
 ```bash
-# Retain native source handoff (no source API access).
 set -euo pipefail
-: "${SOURCE_DEPLOYMENT:?Select the retained source deployment}"
-: "${TARGET_DEPLOYMENT:?Select the approved target deployment key}"
-: "${RETIRED_AT:?Use the actual confirmed source retirement time, not the recording time}"
-SOURCE_RECEIPT=${SOURCE_RECEIPT:-"$SOURCE_DIR/backup-result.json"}
-SOURCE_PVCS=${SOURCE_PVCS:-"$SOURCE_DIR/source-pvc.json"}
 SOURCE_INSTANCE=$(SOURCE_DEPLOYMENT="$SOURCE_DEPLOYMENT" yq -er '.deployments[strenv(SOURCE_DEPLOYMENT)].instance' "$VALUES")
-INSTALLATION=$(yq -er '.installation' "$VALUES")
-jq -e --arg instance "$SOURCE_INSTANCE" --arg installation "$INSTALLATION" '
-  .kind == "PaperlessApplication" and .spec.identity == {instance:$instance,installation:$installation} and
-  .status.backup.phase == "Published"' "$SOURCE_RECEIPT" >/dev/null
-EXPECTED_SNAPSHOT=$(jq -er '.status.backup.snapshotID | select(test("^[a-f0-9]{64}$"))' "$SOURCE_RECEIPT")
-SOURCE_OBSERVATION=$(jq -cen --slurpfile application "$SOURCE_RECEIPT" --slurpfile pvcs "$SOURCE_PVCS" '
-  $application[0] as $app | ($app | [.spec.claims[]]) as $claims |
-  {application:($app | {apiVersion,kind,name:.metadata.name,uid:.metadata.uid}),
-   volumes:[$pvcs[0].items[] | select(.metadata.name as $name | $claims | index($name)) |
-     {claim:.metadata.name,claimUID:.metadata.uid,volume:.spec.volumeName}]} |
-  select((.volumes | length) == ($claims | length) and all(.volumes[]; .volume | type == "string" and length > 0))')
-SOURCE_DEPLOYMENT="$SOURCE_DEPLOYMENT" SOURCE_INSTANCE="$SOURCE_INSTANCE" \
-TARGET_DEPLOYMENT="$TARGET_DEPLOYMENT" RETIRED_AT="$RETIRED_AT" \
-SOURCE_OBSERVATION="$SOURCE_OBSERVATION" EXPECTED_SNAPSHOT="$EXPECTED_SNAPSHOT" yq -i '
-  .deployments[strenv(SOURCE_DEPLOYMENT)].observed = env(SOURCE_OBSERVATION) |
-  .operations.recovery.points[strenv(SOURCE_INSTANCE)].final = {
-    "deployment":strenv(SOURCE_DEPLOYMENT),"snapshot":strenv(EXPECTED_SNAPSHOT)} |
-  .operations.recovery.handoffs[strenv(SOURCE_INSTANCE)] = {
-    "source":strenv(SOURCE_DEPLOYMENT),"point":"final","intendedTarget":strenv(TARGET_DEPLOYMENT),
-    "retirementMethod":"ordinary-stop","retiredAt":strenv(RETIRED_AT)}
-' "$VALUES"
+if [ -f "$SOURCE_DIR/backup-result.json" ]; then
+  jq -e --arg instance "$SOURCE_INSTANCE" --arg installation "$(yq -er '.installation' "$VALUES")" '
+    .kind == "PaperlessApplication" and .spec.identity == {instance:$instance,installation:$installation} and
+    .status.backup.phase == "Published"' "$SOURCE_DIR/backup-result.json" >/dev/null
+  EXPECTED_SNAPSHOT=$(jq -er '.status.backup.snapshotID | select(test("^[a-f0-9]{64}$"))' "$SOURCE_DIR/backup-result.json")
+else
+  EXPECTED_SNAPSHOT=$(SOURCE_INSTANCE="$SOURCE_INSTANCE" yq -er '.operations.recovery.points[strenv(SOURCE_INSTANCE)].selected.snapshot' "$VALUES")
+fi
 ```
 
-For source-loss reconstruction, keep the already retained point and native identities without contacting the source. Record `retirementMethod: independent-isolation` and leave `retiredAt` absent until isolation is actually confirmed; do not run the ordinary-stop producer without its receipts and confirmation. Neither a backup nor source unreachability proves exclusion.
+For secondary recovery, select its verified destination snapshot ID and repository bindings, not the primary snapshot ID. Target preparation below retains this selection at `operations.recovery.points.<instance>.selected`, bound to the target deployment as its reconstruction input. Keep receipts until that binding and the snapshot are independently retained. This is not a retirement or acceptance record. Keep source exclusion enforced independently; no backup or source unreachability proves it.
 
 ### Abandon a switch before production activation
 
@@ -844,7 +825,10 @@ fi
 yq -e '.packages[strenv(TARGET_PACKAGE)] == null or
   (.packages[strenv(TARGET_PACKAGE)].version == strenv(TARGET_PACKAGE_VERSION) and
    .packages[strenv(TARGET_PACKAGE)].chart == "oci://ghcr.io/bartlapp/bartl-paperless")' "$VALUES" >/dev/null
-yq -i '.deployments[strenv(DEPLOYMENT)] = {
+: "${EXPECTED_SNAPSHOT:?Select the verified snapshot in the configured repository}"
+EXPECTED_SNAPSHOT="$EXPECTED_SNAPSHOT" yq -i '.operations.recovery.points[strenv(INSTANCE)].selected = {
+  "deployment": strenv(DEPLOYMENT), "snapshot": strenv(EXPECTED_SNAPSHOT)
+} | .deployments[strenv(DEPLOYMENT)] = {
   "instance": strenv(INSTANCE), "cluster": strenv(TARGET_CLUSTER),
   "namespace": strenv(TARGET_NAMESPACE), "release": "paperless", "package": strenv(TARGET_PACKAGE)
 } | .packages[strenv(TARGET_PACKAGE)] = (.packages[strenv(TARGET_PACKAGE)] // {
@@ -1036,17 +1020,13 @@ Return to the original target-administration terminal, with the target deploymen
 
 Require this capture to include the new work. The maintainer's exhaustive synthetic-library fixtures are not required for each recovery; useful restored behavior, new work and a subsequent usable backup are.
 
-After the preceding checks, inspect the configured native effect inventory (mail polling, scheduled intake, workflows, scripts and remote OCR/AI) and verify that no unapproved production effects can occur. Then record the performed restricted-access, write/read and subsequent-backup checks below. `configuredEffectsExcluded` records that inventory check, not a network-isolation test. This introduces no network-policy requirement. Keep the existing `recovery-result.json`, `target-pvc.json` and successful subsequent `backup-result.json` until recording completes.
+Inspect the configured native effects (mail polling, scheduled intake, workflows, scripts and remote OCR/AI) and verify that no unapproved production effects can occur. This does not introduce a network-policy requirement. Use `recovery-result.json`, `target-pvc.json` and the successful subsequent `backup-result.json` as temporary native comparison inputs:
 
 ```bash
-# Record native accepted or already-active target (no source API access).
+# Compare native reconstruction and subsequent backup.
 set -euo pipefail
-TARGET_STATE=${TARGET_STATE:-accepted}
-case "$TARGET_STATE" in accepted|active) ;; *) exit 1 ;; esac
-HANDOFF=$(INSTANCE="$INSTANCE" yq -o=json '.operations.recovery.handoffs[strenv(INSTANCE)]' "$VALUES")
-POINT=$(jq -er '.point' <<<"$HANDOFF")
-EXPECTED_SNAPSHOT=$(INSTANCE="$INSTANCE" POINT="$POINT" yq -er '.operations.recovery.points[strenv(INSTANCE)][strenv(POINT)].snapshot' "$VALUES")
-test "$(jq -er '.intendedTarget' <<<"$HANDOFF")" = "$DEPLOYMENT"
+EXPECTED_SNAPSHOT=$(INSTANCE="$INSTANCE" yq -er '.operations.recovery.points[strenv(INSTANCE)].selected.snapshot' "$VALUES")
+test "$(INSTANCE="$INSTANCE" yq -er '.operations.recovery.points[strenv(INSTANCE)].selected.deployment' "$VALUES")" = "$DEPLOYMENT"
 test "$(DEPLOYMENT="$DEPLOYMENT" yq -er '.deployments[strenv(DEPLOYMENT)].instance' "$VALUES")" = "$INSTANCE"
 INSTALLATION=$(yq -er '.installation' "$VALUES")
 jq -e --arg instance "$INSTANCE" --arg installation "$INSTALLATION" '
@@ -1062,33 +1042,22 @@ jq -e --arg instance "$INSTANCE" --arg installation "$INSTALLATION" '
   "$INSTALL_DIR/backup-result.json" >/dev/null
 test "$(jq -er '.metadata.uid' "$INSTALL_DIR/backup-result.json")" = \
   "$(jq -er '.metadata.uid' "$INSTALL_DIR/recovery-result.json")"
-TARGET_OBSERVATION=$(jq -cen --slurpfile application "$INSTALL_DIR/recovery-result.json" \
-  --slurpfile pvcs "$INSTALL_DIR/target-pvc.json" '
-  $application[0] as $app | ($app | [.spec.claims[]]) as $claims |
-  {application:($app | {apiVersion,kind,name:.metadata.name,uid:.metadata.uid}),
-   volumes:[$pvcs[0].items[] | select(.metadata.name as $name | $claims | index($name)) |
-     {claim:.metadata.name,claimUID:.metadata.uid,volume:.spec.volumeName}]} |
-  select((.volumes | length) == ($claims | length) and all(.volumes[]; .volume | type == "string" and length > 0))')
-TARGET_OBSERVED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-TARGET_RECORD=$(jq -cn --arg deployment "$DEPLOYMENT" --arg state "$TARGET_STATE" --arg observed "$TARGET_OBSERVED_AT" '
-  {deployment:$deployment,state:$state,observedAt:$observed,acceptance:{
-    restrictedAccess:true,configuredEffectsExcluded:true,writeRead:true,backupReadback:true}} |
-  if $state == "active" then .acceptance.ordinaryAccess = true else . end')
-# Preserve a genuine earlier start if one was retained; do not invent duration.
-STARTED_AT=$(jq -r '.startedAt // ""' <<<"$HANDOFF")
-if [ -n "$STARTED_AT" ]; then
-  TARGET_RECORD=$(jq -c --arg start "$STARTED_AT" \
-    '.recoverySeconds = ((.observedAt | fromdateiso8601) - ($start | fromdateiso8601))' <<<"$TARGET_RECORD")
-fi
-TARGET_OBSERVATION="$TARGET_OBSERVATION" TARGET_RECORD="$TARGET_RECORD" INSTANCE="$INSTANCE" DEPLOYMENT="$DEPLOYMENT" yq -i '
-  .deployments[strenv(DEPLOYMENT)].observed = env(TARGET_OBSERVATION) |
-  .operations.recovery.handoffs[strenv(INSTANCE)].target = env(TARGET_RECORD)
-' "$VALUES"
+kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json > "$INSTALL_DIR/current-pvc.json"
+jq -en --slurpfile application "$INSTALL_DIR/recovery-result.json" \
+  --slurpfile before "$INSTALL_DIR/target-pvc.json" --slurpfile after "$INSTALL_DIR/current-pvc.json" '
+  [$application[0].spec.claims[]] as $claims |
+  def bindings: [.items[] | select(.metadata.name as $name | $claims | index($name)) |
+    {claim:.metadata.name,uid:.metadata.uid,volume:.spec.volumeName,phase:.status.phase}] | sort_by(.claim);
+  ($before[0] | bindings) as $old | ($after[0] | bindings) as $current |
+  ($old | length) == ($claims | length) and ($current | length) == ($claims | length) and
+  all($old[]; . as $prior | any($current[];
+    .claim == $prior.claim and .uid == $prior.uid and .volume == $prior.volume and
+    .phase == "Bound" and (.volume | type == "string" and length > 0)))' >/dev/null
 ```
 
-Retain the updated inventory independently. The selected point remains the source point, not the target's subsequent backup. No CR spec or Secret is copied into the inventory.
+Keep the selected point, canonical deployment/package/cluster bindings and protected-input references independently available. The selected point remains the source point, not the target's subsequent backup. Native output files are disposable comparison inputs; do not retain application/PVC identity ledgers, acceptance flags or elapsed-time measurements in the installation record.
 
-Only after acceptance and records approval, restore approved production dependencies and replace the review route with ordinary access. Keep the active deployment, selected point and necessary operating restrictions in the installation record; qualification results belong with the release. Keep source stop intent unchanged. If target writes/effects occurred, do not automatically reactivate the old source.
+Only after acceptance, records approval and independently confirmed source exclusion, restore approved production dependencies and replace the review route with ordinary access. Keep the canonical target bindings and selected recovery input in the installation record. Keep source stop intent unchanged. If target writes/effects occurred, do not automatically reactivate the old source.
 
 Delete the operator-owned review route first, then enable the ordinary route and restore the retained schedule. An originally empty schedule remains manual-only:
 
@@ -1109,50 +1078,26 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o
 
 Verify ordinary access and the restored schedule before removing `"$SOURCE_DIR/backup-schedule-before-operation"`. Keep that temporary input independently available while recovery is unfinished; in another shell select the same source-input directory before activation.
 
-If activation is interrupted or its acknowledgement is lost, observe both route objects and the selected deployment before retrying. Confirm that source withdrawal remains enforced. Only the target may serve: the review route alone permits review, the ordinary target ingress permits production, and neither means an outage. Do not infer the active generation from DNS or an earlier command exit. Verify the target's current application UID, PVC identities and a useful document request at the production address, then retain that deployment as active. If it may have accepted production work or caused production effects, do not cancel source withdrawal.
+If activation is interrupted or its acknowledgement is lost, observe both route objects and the selected deployment before retrying. Confirm that source withdrawal remains enforced. Only the target may serve: the review route alone permits review, the ordinary target ingress permits production, and neither means an outage. Do not infer the active generation from DNS or an earlier command exit. Inspect the target's current application, PVC bindings and a useful document request at the production address. If it may have accepted production work or caused production effects, do not cancel source withdrawal.
 
-### Resume a retained recovery handoff
+### Resume an interrupted recovery
 
-```bash
-# Read native recovery handoff in a fresh shell (no receipts or source API).
-set -euo pipefail
-: "${VALUES:?Select the independently retained installation.yaml}"
-: "${INSTANCE:?Select the logical application instance}"
-HANDOFF=$(INSTANCE="$INSTANCE" yq -o=json '.operations.recovery.handoffs[strenv(INSTANCE)]' "$VALUES")
-DEPLOYMENT=$(jq -er '.intendedTarget' <<<"$HANDOFF")
-SOURCE_DEPLOYMENT=$(jq -er '.source' <<<"$HANDOFF")
-POINT=$(jq -er '.point' <<<"$HANDOFF")
-EXPECTED_SNAPSHOT=$(INSTANCE="$INSTANCE" POINT="$POINT" yq -er '.operations.recovery.points[strenv(INSTANCE)][strenv(POINT)].snapshot' "$VALUES")
-yq -o=json "$VALUES" | jq -e --arg instance "$INSTANCE" --arg deployment "$DEPLOYMENT" --argjson handoff "$HANDOFF" '
-  .operations.recovery.points[$instance][$handoff.point].deployment == $handoff.source and
-  (.deployments[$handoff.source].instance == $instance or $handoff.disposedSource != null) and
-  (.deployments[$deployment] == null or .deployments[$deployment].instance == $instance)' >/dev/null
-DEPLOYMENT="$DEPLOYMENT" yq '.deployments[strenv(DEPLOYMENT)]' "$VALUES"
-printf '%s\n' "$HANDOFF"
-```
-
-Load the printed target deployment's [retained context](#load-retained-context), then inspect its ordinary status and current CR/PVC identities against `deployments.<deployment>.observed`. Read the selected point and acceptance from this same handoff, not disposable receipts or a second active-deployment map. Source access is not needed. If ordinary access is already active, confirm source retirement remains effective, the known target application/PVC identities, the selected reconstruction point and current useful ordinary access. Do not undo activation, recreate the target or retire the source again. After those checks, set `TARGET_STATE=active` and use the recording block above directly; it does not require an intermediate `accepted` write. If receipts have already been discarded after recording, retain the existing target identities and acceptance and update only the verified active observation below.
+Select the existing target deployment's [retained context](#load-retained-context), not a new placement. Read its selected snapshot input without requiring source access or old receipts:
 
 ```bash
-# Record native confirmed activation from retained acceptance (no receipt files).
 set -euo pipefail
-INSTANCE="$INSTANCE" DEPLOYMENT="$DEPLOYMENT" yq -e '
-  .operations.recovery.handoffs[strenv(INSTANCE)].intendedTarget == strenv(DEPLOYMENT) and
-  .operations.recovery.handoffs[strenv(INSTANCE)].target.deployment == strenv(DEPLOYMENT) and
-  .operations.recovery.handoffs[strenv(INSTANCE)].retiredAt != null' "$VALUES" >/dev/null
-OBSERVED_AT=$(date -u +%Y-%m-%dT%H:%M:%SZ)
-TARGET_RECORD=$(INSTANCE="$INSTANCE" yq -o=json '.operations.recovery.handoffs[strenv(INSTANCE)].target' "$VALUES" |
-  jq -c --arg observed "$OBSERVED_AT" '.state = "active" | .observedAt = $observed | .acceptance.ordinaryAccess = true')
-STARTED_AT=$(INSTANCE="$INSTANCE" yq -r '.operations.recovery.handoffs[strenv(INSTANCE)].startedAt // ""' "$VALUES")
-if [ -n "$STARTED_AT" ]; then
-  TARGET_RECORD=$(jq -c --arg start "$STARTED_AT" \
-    '.recoverySeconds = ((.observedAt | fromdateiso8601) - ($start | fromdateiso8601))' <<<"$TARGET_RECORD")
-fi
-INSTANCE="$INSTANCE" TARGET_RECORD="$TARGET_RECORD" yq -i '
-  .operations.recovery.handoffs[strenv(INSTANCE)].target = env(TARGET_RECORD)' "$VALUES"
+EXPECTED_SNAPSHOT=$(INSTANCE="$INSTANCE" yq -er '.operations.recovery.points[strenv(INSTANCE)].selected.snapshot' "$VALUES")
+test "$(INSTANCE="$INSTANCE" yq -er '.operations.recovery.points[strenv(INSTANCE)].selected.deployment' "$VALUES")" = "$DEPLOYMENT"
+helm status "$RELEASE" --kube-context "$KUBE_CONTEXT" -n "$NS" -o json
+kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o yaml
+kubectl --context "$KUBE_CONTEXT" -n "$NS" get pods,jobs,services,ingresses,middlewares -o wide
+kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc -o json |
+  jq '.items[] | {name:.metadata.name,uid:.metadata.uid,volume:.spec.volumeName,phase:.status.phase}'
 ```
 
-If outcomes or identity are ambiguous, keep the source retired and resolve authority before changing either deployment. Independently retain the updated installation record before deleting working receipts.
+Use the canonical deployment, cluster, package, claim and Secret bindings and actual native API to establish current state. Confirm selected reconstruction point, native operation outcomes, storage ownership, source exclusion and actual allowed/denied HTTPS behavior. If native history cannot establish the selected reconstruction or current authority, stop and resolve it rather than inventing a missing receipt or trusting DNS.
+
+If ordinary access is already active, verify useful HTTPS access, native System Status and the backup schedule without replaying reconstruction or activation. If it is restricted, resume activation only after the required native, useful-behavior and records checks and independent source exclusion. Never recreate the target or retire the source again merely because a local acknowledgement was lost. Keep the source retired if either deployment may have accepted production work; ambiguous authority blocks mutation.
 
 After accepted production activation, retain source diagnostics and the final point, then load the source context and follow [Remove the release](#remove-the-release). This is final disposal, not a prerequisite for target preparation or a cancellation mechanism. Retain or dispose of source PVCs and protected inputs only under the installation's data-retention decision.
 
