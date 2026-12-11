@@ -744,6 +744,7 @@ For the inventory-backed path, retain the final source point and public identiti
 
 ```bash
 # Retain native source handoff (no source API access).
+set -euo pipefail
 : "${SOURCE_DEPLOYMENT:?Select the retained source deployment}"
 : "${TARGET_DEPLOYMENT:?Select the approved target deployment key}"
 : "${RETIRED_AT:?Use the actual confirmed source retirement time, not the recording time}"
@@ -1039,6 +1040,7 @@ After the preceding checks, inspect the configured native effect inventory (mail
 
 ```bash
 # Record native accepted or already-active target (no source API access).
+set -euo pipefail
 TARGET_STATE=${TARGET_STATE:-accepted}
 case "$TARGET_STATE" in accepted|active) ;; *) exit 1 ;; esac
 HANDOFF=$(INSTANCE="$INSTANCE" yq -o=json '.operations.recovery.handoffs[strenv(INSTANCE)]' "$VALUES")
@@ -1113,6 +1115,7 @@ If activation is interrupted or its acknowledgement is lost, observe both route 
 
 ```bash
 # Read native recovery handoff in a fresh shell (no receipts or source API).
+set -euo pipefail
 : "${VALUES:?Select the independently retained installation.yaml}"
 : "${INSTANCE:?Select the logical application instance}"
 HANDOFF=$(INSTANCE="$INSTANCE" yq -o=json '.operations.recovery.handoffs[strenv(INSTANCE)]' "$VALUES")
@@ -1132,6 +1135,7 @@ Load the printed target deployment's [retained context](#load-retained-context),
 
 ```bash
 # Record native confirmed activation from retained acceptance (no receipt files).
+set -euo pipefail
 INSTANCE="$INSTANCE" DEPLOYMENT="$DEPLOYMENT" yq -e '
   .operations.recovery.handoffs[strenv(INSTANCE)].intendedTarget == strenv(DEPLOYMENT) and
   .operations.recovery.handoffs[strenv(INSTANCE)].target.deployment == strenv(DEPLOYMENT) and
