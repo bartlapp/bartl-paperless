@@ -3,7 +3,9 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {readFileSync} from 'node:fs';
+import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {tmpdir} from 'node:os';
+import {join} from 'node:path';
 
 const chart = process.env.PAPERLESS_CHART || fileURLToPath(new URL('../chart', import.meta.url));
 const helm = process.env.HELM || 'helm';
@@ -166,6 +168,77 @@ check('backup eligibility does not activate an unbound deployment and explicit o
   assert.equal(disabled.credentials.bindings.paperless.backupReader, undefined);
   assert.equal(disabled.credentials.requirements.paperless.backupWriter, undefined);
   assert.deepEqual(deployment(v).spec.backup, {});
+});
+check('documented provider paths derive ordinary and replacement placements', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const directory = mkdtempSync(join(tmpdir(), 'paperless-provider-inputs-'));
+  try {
+    for (const [prefix, provider, file] of [['KC', 'keycloak', 'connections.yaml'], ['RESTIC', 'restic', 'restic-connections.yaml']]) {
+      const block = readme.match(new RegExp('```bash\\n(export ' + prefix + '_DEPLOYMENT=[^\\n]+\\n[\\s\\S]*?)\\n```'))?.[1];
+      assert(block, `missing ${provider} selection`);
+      const afterSelection = readme.slice(readme.indexOf(block) + block.length);
+      const refreshAnchor = prefix === 'KC' ? '#prepare-the-recorded-chart-for-helm-operations' : '#prepare-chart-backed-operations';
+      const refresh = afterSelection.indexOf(refreshAnchor);
+      const firstRead = afterSelection.indexOf(`"$${prefix}_CONNECTIONS"`);
+      assert(refresh >= 0 && refresh < firstRead, 'prepare the chosen provider before consuming its disposable declaration');
+      assert(afterSelection.slice(0, firstRead).includes('Return to this unchanged consumer shell only after preparation succeeds'));
+      const pathInput = block.match(new RegExp('[\\s\\S]*?\\n' + prefix + '_CONNECTIONS=[^\\n]+'))?.[0];
+      assert(pathInput, 'declaration paths must follow the retained placement');
+      const script = pathInput + `\nprintf '%s' "$${prefix}_CONNECTIONS"`;
+      for (const [placement, instance] of [[provider, provider], [provider, 'retained-provider'], ['selected-west', 'retained-provider']]) {
+        const values = join(directory, 'installation.yaml');
+        writeFileSync(values, JSON.stringify({deployments: {[placement]: {instance, cluster: 'selected-cluster'}}}));
+        const result = spawnSync('bash', ['-euc', script], {
+          encoding: 'utf8', env: {...process.env, WORK_DIR: directory, VALUES: values, [`${prefix}_DEPLOYMENT`]: placement},
+        });
+        assert.equal(result.status, 0, result.stderr);
+        assert.equal(result.stdout, join(directory, 'clusters/selected-cluster/applications', instance,
+          ...(instance === placement ? [] : ['deployments', placement]), file));
+      }
+    }
+  } finally { rmSync(directory, {recursive: true, force: true}); }
+});
+check('permanent cleanup captures installed bindings before deletion without local declarations', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const capture = readme.match(/```bash\n(REMOVAL_APPLICATION=[\s\S]*?)\n```/)?.[1];
+  const uninstall = readme.match(/```bash\n(kubectl[^\n]+ delete paperlessapplication\/paperless[\s\S]*?)\n```/)?.[1];
+  assert(capture && uninstall);
+  assert(readme.indexOf(capture) < readme.indexOf(uninstall));
+  assert.match(readme, /Retain certificates and names used by a replacement/);
+  const directory = mkdtempSync(join(tmpdir(), 'paperless-cleanup-inputs-'));
+  try {
+    const values = join(directory, 'installation.yaml');
+    writeFileSync(values, JSON.stringify({services: {paperless: {hostname: 'replacement.example', ingress: {tlsSecret: 'replacement-tls'}}}}));
+    for (const scenario of ['installed', 'missing-host', 'missing-tls', 'unavailable']) {
+      const native = {spec: {ingress: {host: 'retired.example', tlsSecret: 'retired-tls'}}};
+      if (scenario === 'missing-host') delete native.spec.ingress.host;
+      if (scenario === 'missing-tls') delete native.spec.ingress.tlsSecret;
+      const result = spawnSync('bash', ['-euc', `
+kubectl() {
+  case " $* " in
+    *" get paperlessapplication/paperless -o json "*)
+      [ "$SCENARIO" != unavailable ] || return 42
+      printf '%s' "$NATIVE";;
+    *" delete "*) printf 'DESTRUCTIVE\\n' >&2;;
+  esac
+}
+helm() { printf 'DESTRUCTIVE\\n' >&2; }
+${capture}
+printf 'CAPTURE:%s|%s|%s\\n' "$DNS_HOST" "$TLS_HOST" "$TLS_SECRET"
+${uninstall}
+`], {encoding: 'utf8', env: {...process.env, KUBE_CONTEXT: 'retired-context', NS: 'retired-namespace',
+        RELEASE: 'paperless', INSTANCE: 'paperless', INSTALL_DIR: directory, VALUES: values,
+        NATIVE: JSON.stringify(native), SCENARIO: scenario, DNS_HOST: 'replacement.example', TLS_SECRET: 'replacement-tls'}});
+      if (scenario === 'installed') {
+        assert.equal(result.status, 0, result.stderr);
+        assert.match(result.stdout, /CAPTURE:retired\.example\|retired\.example\|retired-tls/);
+        assert.match(result.stderr, /DESTRUCTIVE/);
+      } else {
+        assert.notEqual(result.status, 0);
+        assert.doesNotMatch(result.stderr, /DESTRUCTIVE/);
+      }
+    }
+  } finally { rmSync(directory, {recursive: true, force: true}); }
 });
 check('README credential loops yield unique declared Secret names without null', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');

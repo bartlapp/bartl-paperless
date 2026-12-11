@@ -101,7 +101,7 @@ cd "$DEPLOYMENT_DIR"
 }
 ```
 
-Wait for the next prompt: direnv loads the recorded deployment and chart path. Optional hostname, claims, TLS and dependency choices belong under `services.<instance>`. The package selects the native version. Runtime `running` and `replicas` belong only to the application resource, never services or deployment overrides. Render declarations from the selected static configuration:
+Wait for the next prompt: direnv loads the recorded deployment and chart path. After the creation block above has initialized the service entry, set optional hostname, claims, TLS and backup schedule/time-zone choices under `services.<instance>`; do not precreate an entry before that block. Select identity and repository inputs at [Optional identity and backup](#optional-identity-and-backup), after this initial rendering. The package selects the native version. Runtime `running` and `replicas` belong only to the application resource, never services or deployment overrides. Render declarations from the selected static configuration:
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -200,10 +200,21 @@ First install/resume and verify Keycloak through the version-bound README matchi
 Starting condition: this consumer has no direct `oidc.issuer` override; composition selects the provider through `identityProvider`. Supply an authorized current master-realm administrator at `INSTALL_DIR/protected/keycloak-admin/{username,password}`, with usable `admin-cli` password grant and no interactive required actions. These credentials are preparation-only.
 
 ```bash
-export KC_DEPLOYMENT=keycloak
-export KC_CONNECTIONS="$WORK_DIR/clusters/cluster-1/applications/keycloak/connections.yaml"
+export KC_DEPLOYMENT="${KC_DEPLOYMENT:-keycloak}"
 KC_INSTANCE=$(yq -er '.deployments[strenv(KC_DEPLOYMENT)].instance' "$VALUES")
+KC_CLUSTER=$(yq -er '.deployments[strenv(KC_DEPLOYMENT)].cluster' "$VALUES")
+KC_DIR="$WORK_DIR/clusters/$KC_CLUSTER/applications/$KC_INSTANCE"
+if [ "$KC_DEPLOYMENT" != "$KC_INSTANCE" ]; then
+  KC_DIR="$KC_DIR/deployments/$KC_DEPLOYMENT"
+fi
 export KC_INSTANCE
+KC_CONNECTIONS="$KC_DIR/connections.yaml"
+printf 'cd %q\n' "$KC_DIR"
+```
+
+Keep this consumer shell open. In a separate direnv-hooked Bash terminal, run the printed `cd` command and wait for the next prompt to load the selected Keycloak deployment. Follow its [Prepare the recorded chart for Helm operations](https://github.com/bartlapp/bartl-keycloak/blob/main/README.md#prepare-the-recorded-chart-for-helm-operations) procedure in the matching version-bound README. This refreshes the declaration at `KC_CONNECTIONS` without reinstalling Keycloak. Return to this unchanged consumer shell only after preparation succeeds:
+
+```bash
 yq -i '.services[strenv(INSTANCE)].identityProvider = strenv(KC_INSTANCE)' "$VALUES"
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --set-string renderMode=connections \
@@ -220,6 +231,18 @@ yq -i '.resolved.oidc.bindings[strenv(INSTANCE)] = {
 ```
 
 The resolved provider binding must match `identityProvider`. Refresh it when provider choices change.
+
+If the consumer's administrator files are not already supplied, retrieve the current credential from independent custody. For an unchanged initial administrator, its retained directory is `$KC_DIR/credentials/bootstrap`; after rotation or replacement, select the directory holding the authorized current administrator instead. Do not query or reset runtime Secrets to recover an obsolete bootstrap password:
+
+```bash
+export KC_ADMIN_INPUTS="${KC_ADMIN_INPUTS:-$KC_DIR/credentials/bootstrap}"
+mkdir -p "$INSTALL_DIR/protected/keycloak-admin"
+(
+  set -o noclobber
+  cat "$KC_ADMIN_INPUTS/username" > "$INSTALL_DIR/protected/keycloak-admin/username"
+  cat "$KC_ADMIN_INPUTS/password" > "$INSTALL_DIR/protected/keycloak-admin/password"
+)
+```
 
 If this provider's HTTPS endpoint needs a supplied private/staging root, select its complete trusted PEM bundle for native curl in this shell before the commands below:
 
@@ -316,11 +339,22 @@ PAPERLESS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "
 Instead of the direct URL block, use a provider already operated through the version-bound README matching its recorded package version; see its [release records](https://github.com/bartlapp/bartl-restic/releases). Starting condition: no direct `backup.repository` override and an admitted dedicated repository. Read its current declaration file:
 
 ```bash
-export RESTIC_DEPLOYMENT=restic
-export RESTIC_CONNECTIONS="$WORK_DIR/clusters/cluster-1/applications/restic/restic-connections.yaml"
-export REPOSITORY_NAME=paperless
+export RESTIC_DEPLOYMENT="${RESTIC_DEPLOYMENT:-restic}"
+export REPOSITORY_NAME="${REPOSITORY_NAME:-paperless}"
 RESTIC_INSTANCE=$(yq -er '.deployments[strenv(RESTIC_DEPLOYMENT)].instance' "$VALUES")
+RESTIC_CLUSTER=$(yq -er '.deployments[strenv(RESTIC_DEPLOYMENT)].cluster' "$VALUES")
+RESTIC_DIR="$WORK_DIR/clusters/$RESTIC_CLUSTER/applications/$RESTIC_INSTANCE"
+if [ "$RESTIC_DEPLOYMENT" != "$RESTIC_INSTANCE" ]; then
+  RESTIC_DIR="$RESTIC_DIR/deployments/$RESTIC_DEPLOYMENT"
+fi
 export RESTIC_INSTANCE
+RESTIC_CONNECTIONS="$RESTIC_DIR/restic-connections.yaml"
+printf 'cd %q\n' "$RESTIC_DIR"
+```
+
+Keep this consumer shell open. In a separate direnv-hooked Bash terminal, run the printed `cd` command and wait for the next prompt to load the selected Restic deployment. Follow its [Prepare chart-backed operations](https://github.com/bartlapp/bartl-restic/blob/main/README.md#prepare-chart-backed-operations) procedure in the matching version-bound README. This refreshes the declaration at `RESTIC_CONNECTIONS` without reinstalling Restic. Return to this unchanged consumer shell only after preparation succeeds:
+
+```bash
 BACKUP_REPOSITORY=$(yq -er '.backup.providers[strenv(RESTIC_INSTANCE)].repositories[strenv(REPOSITORY_NAME)].repository' "$RESTIC_CONNECTIONS")
 export BACKUP_REPOSITORY
 yq -i '.services[strenv(INSTANCE)].backup.endpoint = strenv(RESTIC_INSTANCE) |
@@ -338,7 +372,7 @@ Declarations select the repository; they do not create it or prove its protectio
 
 #### Supply repository credentials
 
-For either selection, use “Connect an application” in the Restic README matching the provider's recorded package version for its credential handoff; its [release records](https://github.com/bartlapp/bartl-restic/releases) identify applicable artifacts and limits. Equivalent external credentials also suffice.
+For Bartlized Restic, keep this consumer terminal at this checkpoint. In a separate terminal [resume the selected Restic deployment](https://github.com/bartlapp/bartl-restic/blob/main/README.md#resume-an-existing-deployment), then use [Connect an application](https://github.com/bartlapp/bartl-restic/blob/main/README.md#connect-an-application) in the README matching its recorded package version; its [release records](https://github.com/bartlapp/bartl-restic/releases) identify the artifacts. Select this consumer's `DEPLOYMENT` as `CONSUMER_DEPLOYMENT` and the selected repository as `REPOSITORY`. Return here after its scoped handoff; do not generate replacement credentials or run `restic init`. Equivalent external credentials also suffice.
 
 Supply one directory at `$INSTALL_DIR/repository/` with `password` (the independent repository encryption key), `username`, `restPassword` and optional `ca.crt`. Use one repository-scoped append-only transport credential for both backup and recovery. With native rest-server `--private-repos --append-only`, the username must equal the repository name (`paperless` in the URL above); compatible external endpoints may supply their own repository-scoped username. Restore retained inputs for existing history; do not regenerate them. Destructive maintenance uses separate filesystem access held by the backup operator, never an application credential. The `backupReader`/`backupWriter` bindings name operations, not different permissions; their defaults reference the same Secret. Explicit `backup.readerSecret`/`backup.writerSecret` bindings remain supported. Create each distinct declared Secret from the same input directory:
 
@@ -371,6 +405,12 @@ For fresh initialization only, generate the independent Paperless key and databa
 ### Custom client CA trust
 
 For optional private/staging issuer trust, retain a complete PEM root bundle at `$INSTALL_DIR/protected/client-ca/ca-bundle.pem` before rendering configuration. This selects the native Requests `REQUESTS_CA_BUNDLE` for OIDC discovery, token exchange and userinfo. It **replaces**, rather than extends, Requests' certifi roots: include every root these clients must trust, including public roots when needed. Without that file, configuration generation leaves ordinary runtime trust unchanged. Do not set verification-disabling options or modify workstation/system trust.
+
+```bash
+export CLIENT_CA_BUNDLE="${CLIENT_CA_BUNDLE:-/absolute/path/to/supplied/ca-bundle.pem}"
+mkdir -p "$INSTALL_DIR/protected/client-ca"
+cp "$CLIENT_CA_BUNDLE" "$INSTALL_DIR/protected/client-ca/ca-bundle.pem"
+```
 
 The separate optional client-CA Secret carries `ca-bundle.pem`; the configuration Secret contains only `REQUESTS_CA_BUNDLE=/configuration/ca-bundle.pem`. The chart declares its clientCA binding, derived from the configuration Secret name. Keeping PEM bytes out of the EnvFrom Secret avoids exporting a complete root bundle as an oversized environment variable. The controller mounts the CA Secret read-only for the application and native configuration-consuming Jobs. Missing/unreadable selected paths and invalid/untrusted bundles fail native HTTPS requests, never fall back to unverified TLS. This is application client configuration, not Paperless identity, its ingress certificate, Restic trust or library backup state. Retain the file independently with installation inputs and restore it before regenerating configuration on an independent recovery target. Restart the application after changing trust configuration.
 
@@ -1107,6 +1147,19 @@ After accepted production activation, retain source diagnostics and the final po
 
 Load retained context, retain needed diagnostics and complete [whole-application stop](#stop). Confirm all dedicated execution has ended and the required recovery point and credentials survive removal. Finalize while the controller remains alive:
 
+For permanent retirement, capture the installed placement's cleanup inputs **before** deleting its application, even when no local `paperless-connections.yaml` exists. Do not render shared settings that may already describe a replacement:
+
+```bash
+REMOVAL_APPLICATION=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json)
+PAPERLESS_HOST=$(printf '%s' "$REMOVAL_APPLICATION" | jq -er '.spec.ingress.host | strings | select(length > 0)')
+TLS_SECRET=$(printf '%s' "$REMOVAL_APPLICATION" | jq -er '.spec.ingress.tlsSecret | strings | select(length > 0)')
+export TLS_HOST="$PAPERLESS_HOST"
+export DNS_HOST="$PAPERLESS_HOST"
+export KUBE_CONTEXT NS TLS_SECRET
+```
+
+Keep these inputs through finalization and cleanup. For an already absent/unavailable source, use independently retained verified hostname/TLS bindings and inspect the exact provider assignments through Base's cleanup owners instead. Stop if identity or ownership is uncertain; do not restart the source, guess from current DNS or reconstruct bindings from replacement settings. Unavailable source access does not authorize the live uninstall below.
+
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" delete paperlessapplication/paperless --wait=true --timeout=10m
 helm uninstall "$RELEASE" --kube-context "$KUBE_CONTEXT" -n "$NS" --cascade=foreground --wait --timeout=5m
@@ -1116,6 +1169,10 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc,secrets
 Finalization removes owned execution and access, but retains claims, data, Secrets and the original claim-owner annotations. A new application cannot acquire those retired claims; reconstruct on independent storage. Do not clear ownership bindings, bypass finalizers or delete the controller/namespace first. A timeout is not authorization to force deletion.
 
 Recovery after removal uses an independent target and a supported backup, not adoption of old management resources or manual marker removal. Namespace/PVC deletion needs a separate data-disposition decision. Infrastructure and owned DNS cleanup are separate; never delete shared CRDs, external services or backup history as application cleanup.
+
+For permanent retirement, use the installed-placement inputs captured before uninstall above, or independently retained verified bindings for an already absent source. Missing inputs block namespace/cluster disposal.
+
+Follow Base's [application certificate removal](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#remove-application-certificate), keeping issuer/controller/webhook/keys available through challenge cleanup. Then follow [Remove unused service DNS assignments](https://github.com/bartlapp/base-k3s/blob/main/README.md#remove-unused-service-dns-assignments) for `PAPERLESS_HOST`. Retain certificates and names used by a replacement; remove only inspected exclusively owned DNS values and verify provider plus authoritative/public absence.
 
 ## OIDC, MFA and token recovery
 
