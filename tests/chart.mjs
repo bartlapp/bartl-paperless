@@ -3,7 +3,7 @@
 import assert from 'node:assert/strict';
 import {spawnSync} from 'node:child_process';
 import {fileURLToPath} from 'node:url';
-import {mkdtempSync, readFileSync, rmSync, writeFileSync} from 'node:fs';
+import {mkdtempSync, mkdirSync, readFileSync, readdirSync, rmSync, writeFileSync} from 'node:fs';
 import {tmpdir} from 'node:os';
 import {join} from 'node:path';
 
@@ -40,6 +40,57 @@ function configuration(v, options) { return documents(render(v, {mode: 'configur
 function rejects(v, options) { assert.notEqual(render(v, options).status, 0, 'invalid inputs rendered successfully'); }
 let checks = 0;
 function check(name, fn) { fn(); checks++; console.log('PASS ' + name); }
+check('new-service entry preserves the supplied installation and selected cluster', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const entry = readme.match(/```bash\n([\s\S]*?)\n```/)?.[1];
+  assert(entry, 'exercise the first-install shell entry');
+  const directory = mkdtempSync(join(tmpdir(), 'paperless-selected-cluster-'));
+  try {
+    const work = join(directory, 'chosen installation');
+    const cluster = join(work, 'clusters', 'supplied-west');
+    mkdirSync(cluster, {recursive: true});
+    const values = join(work, 'installation.yaml');
+    const result = spawnSync('bash', ['-euc', `${entry}\nprintf '%s\\n' "$PWD" "$WORK_DIR" "$VALUES" "$CLUSTER_ID" "$KUBE_CONTEXT"`], {
+      encoding: 'utf8', env: {...process.env, WORK_DIR: work, VALUES: values, CLUSTER_ID: 'supplied-west', KUBE_CONTEXT: 'supplied-context'},
+    });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(result.stdout.trim().split('\n'), [cluster, work, values, 'supplied-west', 'supplied-context']);
+  } finally { rmSync(directory, {recursive: true, force: true}); }
+});
+check('replacement copies application inputs without bootstrap or provider administration', () => {
+  const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
+  const script = readme.match(/mkdir "\$INSTALL_DIR\/protected"\nfor key in secret-key database-password;[\s\S]*?(?=\n```)/)?.[0];
+  assert(script, 'exercise the documented replacement input copy');
+  const directory = mkdtempSync(join(tmpdir(), 'paperless-replacement-inputs-'));
+  try {
+    const source = join(directory, 'source'), target = join(directory, 'target');
+    const inputs = join(source, 'protected');
+    mkdirSync(join(inputs, 'client-ca'), {recursive: true});
+    mkdirSync(join(inputs, 'keycloak-admin'));
+    writeFileSync(join(inputs, 'keycloak-admin/password'), 'preparation-only');
+    writeFileSync(join(inputs, 'bootstrap-password'), 'initialization-only');
+    for (const key of ['secret-key', 'database-password', 'oidc-client-secret']) writeFileSync(join(inputs, key), `retained-${key}`);
+    writeFileSync(join(inputs, 'client-ca/ca-bundle.pem'), 'retained-ca');
+    for (const optional of [true, false]) {
+      mkdirSync(target);
+      if (!optional) {
+        rmSync(join(inputs, 'oidc-client-secret'));
+        rmSync(join(inputs, 'client-ca'), {recursive: true});
+      }
+      const result = spawnSync('bash', ['-euc', script], {
+        encoding: 'utf8', env: {...process.env, SOURCE_DIR: source, INSTALL_DIR: target},
+      });
+      assert.equal(result.status, 0, result.stderr);
+      assert.deepEqual(readdirSync(join(target, 'protected')).sort(),
+        ['secret-key', 'database-password', ...(optional ? ['oidc-client-secret', 'client-ca'] : [])].sort());
+      for (const key of ['secret-key', 'database-password', ...(optional ? ['oidc-client-secret'] : [])]) {
+        assert.equal(readFileSync(join(target, 'protected', key), 'utf8'), `retained-${key}`);
+      }
+      if (optional) assert.equal(readFileSync(join(target, 'protected/client-ca/ca-bundle.pem'), 'utf8'), 'retained-ca');
+      rmSync(target, {recursive: true});
+    }
+  } finally { rmSync(directory, {recursive: true, force: true}); }
+});
 
 check('one shared file selects only the independent Paperless release', () => {
   const v = base(); v.services.keycloak = {foreign: ['ignored']}; v.infrastructure = {anything: true};
@@ -181,7 +232,6 @@ check('documented provider paths derive ordinary and replacement placements', ()
       const refresh = afterSelection.indexOf(refreshAnchor);
       const firstRead = afterSelection.indexOf(`"$${prefix}_CONNECTIONS"`);
       assert(refresh >= 0 && refresh < firstRead, 'prepare the chosen provider before consuming its disposable declaration');
-      assert(afterSelection.slice(0, firstRead).includes('Return to this unchanged consumer shell only after preparation succeeds'));
       const pathInput = block.match(new RegExp('[\\s\\S]*?\\n' + prefix + '_CONNECTIONS=[^\\n]+'))?.[0];
       assert(pathInput, 'declaration paths must follow the retained placement');
       const script = pathInput + `\nprintf '%s' "$${prefix}_CONNECTIONS"`;
@@ -204,7 +254,6 @@ check('permanent cleanup captures installed bindings before deletion without loc
   const uninstall = readme.match(/```bash\n(kubectl[^\n]+ delete paperlessapplication\/paperless[\s\S]*?)\n```/)?.[1];
   assert(capture && uninstall);
   assert(readme.indexOf(capture) < readme.indexOf(uninstall));
-  assert.match(readme, /Retain certificates and names used by a replacement/);
   const directory = mkdtempSync(join(tmpdir(), 'paperless-cleanup-inputs-'));
   try {
     const values = join(directory, 'installation.yaml');

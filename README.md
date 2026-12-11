@@ -4,7 +4,7 @@ Paperless over HTTPS with PostgreSQL, Redis, automatic initialization/reconstruc
 
 New deployment: follow the steps below. Existing deployment: [resume access](#resume-an-existing-deployment), then select an operation. Use workstation Bash, keep tracing off and stop at a failed command. Creation is not a replay or partial-state repair program.
 
-New installations resolve the latest stable chart through Helm. Use the procedure and release record matching that resolved version. This maintained procedure requires `paperless.bartl.sh/v1alpha2` with CR-owned `spec.running` and a Secret-only TLS chart interface; stable delivery of both interfaces is a prerequisite for continuing below, not a reason to substitute a prerelease silently. Older selected releases use their matching prior procedure.
+New installations resolve the latest stable chart through Helm. Use the procedure and release record matching that resolved version.
 
 - [Install](#package-and-target), [resume](#resume-an-existing-deployment) and [operate](#stop-start-and-restart)
 - [Capture](#capture-publication-and-retry), [recover and update by replacement](#recovery-and-replacement-upgrade)
@@ -22,10 +22,10 @@ Before relying on the service, agree interruption/data loss, source retirement, 
 
 ## Select cluster access and obtain the release
 
-Use direnv-hooked Bash and the prepared installation's cluster directory. For an equivalent externally supplied K3s cluster, use the shared [supplied cluster access](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#use-supplied-cluster-access) procedure; no Hetzner machine records are required.
+Use direnv-hooked Bash with the installation's existing `WORK_DIR`, `VALUES`, `CLUSTER_ID` and `KUBE_CONTEXT`. Enter its selected cluster directory; do not select another cluster for this service. For an equivalent externally supplied K3s cluster, use [supplied cluster access](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#use-supplied-cluster-access); no Hetzner machine records are required.
 
 ```bash
-cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1"
+cd "$WORK_DIR/clusters/$CLUSTER_ID"
 ```
 
 At the next prompt, resolve latest stable once. The interface check stops before installation configuration or cluster resources change if that release does not support this procedure. Unpublished-candidate acquisition belongs to the separate [maintainer procedure](#building-and-publishing), not this ordinary installation path:
@@ -412,7 +412,7 @@ mkdir -p "$INSTALL_DIR/protected/client-ca"
 cp "$CLIENT_CA_BUNDLE" "$INSTALL_DIR/protected/client-ca/ca-bundle.pem"
 ```
 
-The separate optional client-CA Secret carries `ca-bundle.pem`; the configuration Secret contains only `REQUESTS_CA_BUNDLE=/configuration/ca-bundle.pem`. The chart declares its clientCA binding, derived from the configuration Secret name. Keeping PEM bytes out of the EnvFrom Secret avoids exporting a complete root bundle as an oversized environment variable. The controller mounts the CA Secret read-only for the application and native configuration-consuming Jobs. Missing/unreadable selected paths and invalid/untrusted bundles fail native HTTPS requests, never fall back to unverified TLS. This is application client configuration, not Paperless identity, its ingress certificate, Restic trust or library backup state. Retain the file independently with installation inputs and restore it before regenerating configuration on an independent recovery target. Restart the application after changing trust configuration.
+Configuration rendering creates the separate `clientCA` Secret and selects it through `REQUESTS_CA_BUNDLE=/configuration/ca-bundle.pem`. Missing/unreadable paths and invalid/untrusted bundles fail native HTTPS requests without disabling verification. This trust is separate from ingress TLS and Restic trust. Retain the file independently and restore it before rendering a recovery target's configuration. Use [Change client CA trust](#change-client-ca-trust) for an existing deployment.
 
 ### Render configuration
 
@@ -535,8 +535,6 @@ Retain the selected administrator credentials through the installation's protect
 
 First check Paperless's native **System Status** with the existing administrator account. Require database, Redis and Celery status `OK` before starting document acceptance. The authenticated native `GET /api/status/` exposes these as `database.status`, `tasks.redis_status` and `tasks.celery_status`; the same check is available in the application UI. Workload rollout and the package's gate/HTTP Ready condition alone do not establish dependency connectivity. If native health does not settle after the operation, retain its errors and diagnose them; do not restart companion components or repeat writes to conceal failure.
 
-Dependency probes use PostgreSQL TCP readiness, excluding its temporary socket-only initialization server, and Redis's error-exit mode. These are startup prerequisites, not a substitute for the native application and document checks below.
-
 Through real HTTPS, verify the installation's agreed useful behavior: local login or the selected OIDC login, document intake/processing, search and original download. Check the grants and workflows actually used by this installation. Verify fresh provider MFA where selected. [OIDC, MFA and token recovery](#oidc-mfa-and-token-recovery) lists the native reader permissions. The full synthetic-library matrix belongs to [package qualification](#maintainer-procedures-and-evidence), not every installation or restart.
 
 ## Resume an existing deployment
@@ -585,8 +583,6 @@ PAPERLESS_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$INSTA
 PAPERLESS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$INSTALL_DIR/paperless-connections.yaml")
 ```
 
-Continue with the selected operation.
-
 ## Capture, publication and retry
 
 Load [retained context](#load-retained-context) only; no chart preparation is needed. A new capture requires an existing running application, backup configured and sufficient staging. Retrying publication requires a retained complete capture and working repository access, not running writers: leave runtime intent unchanged, including an intentional stop. Both use the request below. Ordinary capture resumes writers when run intent permits it. For a final point followed by ordinary stop, use the atomic request in [Final capture and source stop](#final-capture-and-source-stop).
@@ -615,15 +611,13 @@ Monitor staging, overdue/failed requests, capture age and required independent r
 
 Starting condition: a running, Ready deployment with capture/publication settled and no state-changing native work executing. Edit the intended retained configuration, then [prepare the chart-backed operation](#prepare-a-chart-backed-operation) to refresh declarations. Apply scheduling changes without changing run or routing intent:
 
-For a release created with SSA, first use the shared [same-version transition procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md#change-an-existing-ssa-release-to-client-side-updates) with `APPLICATION=paperlessapplication/paperless`.
-
 ```bash
 helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless --for=condition=Ready --timeout=30m
 ```
 
-Client-side Helm updates patch static changes and removals against the previous release manifest. Both manifests omit runtime fields, preserving live intent without a field-manager handoff. This also changes an existing SSA release to client-side updates; compare live static settings with the rendered configuration first, because it does not repair previous omissions or arbitrary direct edits. Deliberate direct edits remain supported and require explicit restoration; do not rely on an unchanged Helm reapplication to undo them. Use the same static Helm command for a deliberately stopped deployment, then wait for Stopped rather than Ready; for an enabled zero-replica deployment, verify ApplicationStopped and available database/broker instead. Do not change package/native image selection in place.
+Client-side Helm updates patch static changes and removals against the previous release manifest, preserving runtime fields omitted from both. They do not repair unchanged out-of-band edits; restore supported direct edits explicitly before conflicting configuration changes. For a deliberately stopped deployment, use the same static Helm command and wait for Stopped rather than Ready; for an enabled zero-replica deployment, verify ApplicationStopped and available database/broker instead. Do not change package/native image selection in place.
 
 Use the dedicated version-transition and replacement procedures for those operations. Configuration changes do not repair failed state.
 
@@ -687,8 +681,6 @@ Unavailable observation blocks dependent management work but does not revoke est
 
 Use this ordered sequence for same-release recovery or the supported 3.3.0 → 3.3.1 replacement. Supply an independent target cluster/namespace, four empty claims, retained Paperless key/client inputs, a usable repository and an authorized recovery point. Source and target share VALUES and logical instance, not storage or deployment intent.
 
-Keep an older source's `tls` settings unchanged through its final chart-backed operations. Target preparation below saves that TLS selection before removing the obsolete object from the shared service settings; abandonment restores it before rendering or upgrading the source chart.
-
 The Base profile uses the administrator-only Traefik review route below, while the package's ordinary ingress remains disabled. Supply a reviewer IPv4/CIDR distinguishable from ordinary clients; shared NAT/proxy addresses are unsuitable. Keep production outbound effects isolated and exclude direct-service or alternate-route bypass. Other environments must supply equivalent verified isolation.
 
 Apply the contract's [responsibility boundaries](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#responsibility-boundaries) and [operator-owned service activation](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#service-authority-and-promotion), including source-loss recovery and returning-source handling. The target reconstructs without discovering, contacting or retiring the source; source exclusion is not established by target Ready.
@@ -722,7 +714,7 @@ if [ -n "$MATCHING_PACKAGE" ]; then TARGET_PACKAGE="$MATCHING_PACKAGE"; fi
 
 ### Final capture and source stop
 
-This source procedure uses the ordinary runtime stop field and ordinary backup request in one API update. There is no persistent withdrawal gate or cancellation operation. Keep the source installed until the target is accepted; old export-only backups remain unsupported by the complete-state path.
+Keep the source installed until the target is accepted. Submit final capture and ordinary stop in one API update so writers cannot resume between them.
 
 For a reachable source, load its retained context and [prepare the chart-backed operation](#prepare-a-chart-backed-operation), then withdraw all intake paths and prevent concurrent publication/configuration changes. Keep its writer execution running for final capture. Disable public ingress and schedules, then capture:
 
@@ -810,13 +802,9 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" delete ingress/paperless-review --ign
 kubectl --context "$KUBE_CONTEXT" -n "$NS" delete middleware/paperless-review --ignore-not-found
 ```
 
-Return to the original source-administration terminal and [load the source's retained context](#load-retained-context), not the replacement deployment. Restore any saved legacy TLS settings before a source chart-backed render or upgrade, then use ordinary start:
+Return to the original source-administration terminal and [load the source's retained context](#load-retained-context), not the replacement deployment. Start the intact source:
 
 ```bash
-if [ -f "$INSTALL_DIR/tls-before-replacement.yaml" ]; then
-  TLS_BEFORE_REPLACEMENT="$INSTALL_DIR/tls-before-replacement.yaml" \
-    yq -i '.services[strenv(INSTANCE)].tls = load(strenv(TLS_BEFORE_REPLACEMENT))' "$VALUES"
-fi
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch paperlessapplication/paperless \
   --type=merge -p '{"spec":{"running":true}}'
 kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
@@ -842,14 +830,11 @@ Verify the source's [native health and useful behavior](#verify-useful-behavior)
 
 ```bash
 rm "$INSTALL_DIR/backup-schedule-before-operation"
-rm -f "$INSTALL_DIR/tls-before-replacement.yaml"
 ```
 
 ### Prepare the independent target
 
 Choose a fresh deployment/namespace and existing compatible target cluster. Preserve logical identity and static service settings. The selected destination package determines the native target and performs every required restore/migration step. Never copy source runtime intent, CR status, ownership annotations or controller operation records. Blue/green namespaces may coexist only with compatible cluster-wide APIs; an incompatible API requires an independent target cluster.
-
-The final source chart operation above is complete. Preserve any explicit legacy TLS selection once, then remove only that obsolete object before rendering the new target. Keep the saved file through target acceptance so an abandoned switch can restore the source.
 
 ```bash
 {
@@ -859,11 +844,6 @@ export TARGET_NAMESPACE=paperless-green
 export SOURCE_DEPLOYMENT SOURCE_DIR
 INSTANCE=$(yq -er '.deployments[strenv(SOURCE_DEPLOYMENT)].instance' "$VALUES")
 export INSTANCE
-if yq -e '.services[strenv(INSTANCE)] | has("tls")' "$VALUES" >/dev/null &&
-   [ ! -e "$SOURCE_DIR/tls-before-replacement.yaml" ]; then
-  (set -o noclobber; yq '.services[strenv(INSTANCE)].tls' "$VALUES" \
-    > "$SOURCE_DIR/tls-before-replacement.yaml")
-fi
 yq -e '.packages[strenv(TARGET_PACKAGE)] == null or
   (.packages[strenv(TARGET_PACKAGE)].version == strenv(TARGET_PACKAGE_VERSION) and
    .packages[strenv(TARGET_PACKAGE)].chart == "oci://ghcr.io/bartlapp/bartl-paperless")' "$VALUES" >/dev/null
@@ -876,9 +856,7 @@ EXPECTED_SNAPSHOT="$EXPECTED_SNAPSHOT" yq -i '.operations.recovery.points[strenv
 } | .packages[strenv(TARGET_PACKAGE)] = (.packages[strenv(TARGET_PACKAGE)] // {
   "version": strenv(TARGET_PACKAGE_VERSION), "chart": "oci://ghcr.io/bartlapp/bartl-paperless"
 }) | .operations.deployments[strenv(DEPLOYMENT)] = {"ingressEnabled": false} |
-  .services[strenv(INSTANCE)].backup.schedule = "" |
-  del(.services[strenv(INSTANCE)].replicas, .services[strenv(INSTANCE)].running,
-      .services[strenv(INSTANCE)].version, .services[strenv(INSTANCE)].tls)' "$VALUES"
+  .services[strenv(INSTANCE)].backup.schedule = ""' "$VALUES"
 TARGET_DIR="$WORK_DIR/clusters/$TARGET_CLUSTER/applications/$INSTANCE/deployments/$DEPLOYMENT"
 mkdir -p "$TARGET_DIR" "$WORK_DIR/packages/$TARGET_PACKAGE"
 (
@@ -920,7 +898,16 @@ spec:
 EOF
 done
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc
-cp -R "$SOURCE_DIR/protected" "$INSTALL_DIR/protected"
+mkdir "$INSTALL_DIR/protected"
+for key in secret-key database-password; do
+  cp "$SOURCE_DIR/protected/$key" "$INSTALL_DIR/protected/$key"
+done
+if [ -f "$SOURCE_DIR/protected/oidc-client-secret" ]; then
+  cp "$SOURCE_DIR/protected/oidc-client-secret" "$INSTALL_DIR/protected/oidc-client-secret"
+fi
+if [ -d "$SOURCE_DIR/protected/client-ca" ]; then
+  cp -R "$SOURCE_DIR/protected/client-ca" "$INSTALL_DIR/protected/client-ca"
+fi
 ```
 
 The protected copy supplies the original Paperless key, database password and OIDC client secret, not source-local database/media or ownership annotations. For a surviving secondary, select its URL in backup.repository (or refresh the existing composed binding) and supply its repository-scoped append-only transport credential, retained encryption key and optional CA in target `repository/`, as described in [Supply repository credentials](#supply-repository-credentials). Preserve its destination snapshot identity rather than assuming primary IDs. For an unchanged surviving repository, restore the retained original repository files. Both operation bindings share one Secret by default; explicit bindings remain supported.
@@ -944,22 +931,7 @@ done
 
 Run [Render configuration](#render-configuration) in this target's selected context using its prepared declarations and retained protected inputs. Continue below after that procedure; do not run its following first-time bootstrap step.
 
-Do not create a new bootstrap identity for restored state. If legacy TLS settings were saved, inspect them before selecting target certificate preparation:
-
-```bash
-if [ -f "$SOURCE_DIR/tls-before-replacement.yaml" ]; then
-  cat "$SOURCE_DIR/tls-before-replacement.yaml"
-  if yq -e '.managed != false' "$SOURCE_DIR/tls-before-replacement.yaml" >/dev/null; then
-    export ACME_SERVER
-    ACME_SERVER=$(yq -er '.acmeServer // "https://acme-v02.api.letsencrypt.org/directory"' \
-      "$SOURCE_DIR/tls-before-replacement.yaml")
-  fi
-fi
-```
-
-For legacy managed TLS, preserve this `ACME_SERVER` in the shared DNS-01 issuer procedure, including staging selection. If the target already has `letsencrypt-dns01`, compare its `spec.acme.server` with that selection before reuse; a mismatch requires an explicit CA decision, not an automatic issuer change. Legacy `managed: false` means only that the chart did not own issuance: retain the independently managed issuer or certificate supplier, including separately managed cert-manager where selected. Do not infer manual certificate supply or a different CA from that field. For a Secret-only source, likewise retain the installation's existing certificate-provider choice.
-
-Run [Prepare the TLS Secret](#prepare-the-tls-secret) in this target's context before installation using that selection. Its declarations retain the hostname and TLS binding while ingress remains disabled; no one-off ingress override or predecessor certificate copy is needed.
+Do not create a new bootstrap identity for restored state. Run [Prepare the TLS Secret](#prepare-the-tls-secret) in this target's context before installation, retaining the installation's certificate-provider and CA choices, including isolated staging trust where selected. Certificate preparation uses the declared hostname/TLS binding while ingress remains disabled.
 
 Inspect the target ingress and point the authorized hostname to it. Require authoritative/public DNS and no conflicting AAAA before production activation; the application route remains disabled:
 
@@ -1060,9 +1032,7 @@ From the allowed address, verify the selected point's expected documents, metada
 
 Return to the original target-administration terminal, with the target deployment's retained context still selected. Run [Capture, publication and retry](#capture-publication-and-retry) there to publish the new work; keep this administration terminal for the subsequent activation commands. The reviewer client needs no Kubernetes credentials.
 
-Require this capture to include the new work. The maintainer's exhaustive synthetic-library fixtures are not required for each recovery; useful restored behavior, new work and a subsequent usable backup are.
-
-Inspect the configured native effects (mail polling, scheduled intake, workflows, scripts and remote OCR/AI) and verify that no unapproved production effects can occur. This does not introduce a network-policy requirement. Use `recovery-result.json`, `target-pvc.json` and the successful subsequent `backup-result.json` as temporary native comparison inputs:
+Require the new point to include the test work. Verify that configured native effects cannot cause unapproved production work. Compare the reconstruction, storage and subsequent backup using the retained results:
 
 ```bash
 # Compare native reconstruction and subsequent backup.
@@ -1194,8 +1164,6 @@ Omit `--reset`/`-r`: default `get_or_create` returns an existing token without r
 
 The consistent point is one native PostgreSQL custom-format dump plus owned application files, format-2 inventory, hashes, logical identity and source version, published under one complete Restic snapshot. Database and files are captured while all native writers remain stopped: capture closes intake, stops scheduler/consumer, settles worker queues, ends writer descendants and waits for database sessions. A complete dump alone is not a consistent application point. Residual pending/started intake or scratch inputs prevent successful capture; queues are never purged to manufacture success.
 
-Worker replacement, task revocation and warm shutdown alone do not establish completed work or writer/descendant termination. The package therefore settles work before capture and explicitly checks termination; it does not add task replay or reconciliation to native startup.
-
 | Mutable state                                                                                                                                                                                    | Capture and reconstruction boundary                                                                                                                                                                                                                                                                                                                                                  |
 | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
 | PostgreSQL metadata, document versions/relationships, users/passwords/groups/grants, workflow definitions and execution history, task outcomes, settings, social identity and MFA authenticators | Native `pg_dump`/`pg_restore`, then automatic native migrations. All application tables and native timestamp precision are retained. Audit history includes what the source actually recorded; capture does not create missing history.                                                                                                                                              |
@@ -1206,19 +1174,7 @@ Worker replacement, task revocation and warm shutdown alone do not establish com
 | Paperless secret key, configuration, TLS, selected OIDC inputs, backup credentials/encryption key                                                                                                | Independently retained inputs, not available solely inside the encrypted point. External services retain their own authority.                                                                                                                                                                                                                                                        |
 | Capture staging and local binding/transition records                                                                                                                                             | Target-local coordination and publication retry, excluded from reconstructed application state. The package's `bartl_binding` table is excluded from the dump; the target creates its own database/file binding. Replacement never copies predecessor operation records, runtime intent or Kubernetes ownership.                                                                     |
 
-The profile covers API/browser intake and metadata-assignment workflows. Mail polling, remote OCR/AI, custom scripts, external-effect workflows, shared databases/brokers and optional DB read caching are not implicitly qualified. PostgreSQL and Redis are dedicated owned components. Full database preservation removes export-specific token/session omissions and timestamp truncation; it does not recover changes after the selected point or establish Paperless-local MFA qualification.
-
-The controller binds native work to application/operation, Pod UID, container ID and execution UUID. Target-local locking, database/file binding and pending-transition markers exclude concurrent or ambiguous restore/capture. The s6 prerequisite runs before migrations/init-complete; upstream custom-init alone logs errors and continues. Ordinary running intent decides whether writers resume; an admitted backup combined with stopped intent drains through capture/publication before whole-application stop. Publication retries read the retained point without recreating writers. A failed read-only capture is a backup failure, not damaged application state, when native checks confirm the source remains intact. Unknown or unsettled state remains isolated. Ordinary start needs no cancellation operation. Target reconstruction never copies source-local authority or operation state.
-
-### Native startup and durable completion
-
-[`prepare()`](runtime/native.py) runs native folder preparation, compatibility checks, migration and conditional reindex before binding successful state. The [image](Dockerfile) then retains upstream `/init` and s6 startup, which repeats native migration/index preparation against that prepared state.
-
-The pinned [native migration startup](https://github.com/paperless-ngx/paperless-ngx/blob/c4d1b0c7325ea8782d87c64b6738ac39d313df2e/docker/rootfs/etc/s6-overlay/s6-rc.d/init-migrations/run) orders migrations and uses a migration lock; it does not retain a durable result for the whole database/file transition. Native startup executes again after container restart. Paperless 3.3.1's [index rebuild marker](https://github.com/paperless-ngx/paperless-ngx/blob/c4d1b0c7325ea8782d87c64b6738ac39d313df2e/src/documents/search/_schema.py) deliberately requests another rebuild after interruption. Native ordering therefore prevents writers in the failed startup, but does not by itself provide this package's refusal to replay an ambiguous transition.
-
-Single native s6 execution with admission before it and durable completion afterward is feasible without another supervisor. Those hooks still need operation-bound admission, interrupted-start refusal and completion custody across container/controller restart, intentional stop and lost acknowledgement. Moving preparation into that path would add a startup-specific completion protocol while finite Jobs remain necessary for inspection, reconstruction and publication.
-
-The selected implementation retains finite preparation and its application/operation-bound result rather than making that trade. Interrupted preparation keeps its transition marker and cannot admit writers; successful preparation supplies the current-version binding required by the native startup gate. Ordinary successful startup opens access automatically, without a separate release command. This is a coordination choice, not a native s6 impossibility or a requirement to keep the present controller design. The [release records](https://github.com/bartlapp/bartl-paperless/releases) own exact-artifact evidence and the limits of each exercised implementation.
+Shared databases/brokers and optional DB read caching are outside the supported profile.
 
 ## Source retention
 
