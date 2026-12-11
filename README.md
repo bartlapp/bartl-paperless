@@ -821,8 +821,6 @@ rm "$INSTALL_DIR/backup-schedule-before-operation"
 rm -f "$INSTALL_DIR/tls-before-replacement.yaml"
 ```
 
-
-
 ### Prepare the independent target
 
 Choose a fresh deployment/namespace and existing compatible target cluster. Preserve logical identity and static service settings. The selected destination package determines the native target and performs every required restore/migration step. Never copy source runtime intent, CR status, ownership annotations or controller operation records. Blue/green namespaces may coexist only with compatible cluster-wide APIs; an incompatible API requires an independent target cluster.
@@ -870,7 +868,6 @@ cd "$TARGET_DIR"
 ```
 
 Wait for the next prompt. Keep `SOURCE_DIR` and the retained backup schedule through acceptance; source and target retain distinct context and operation intent.
-
 
 ```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
@@ -1155,11 +1152,9 @@ If outcomes or identity are ambiguous, keep the source retired and resolve autho
 
 After accepted production activation, retain source diagnostics and the final point, then load the source context and follow [Remove the release](#remove-the-release). This is final disposal, not a prerequisite for target preparation or a cancellation mechanism. Retain or dispose of source PVCs and protected inputs only under the installation's data-retention decision.
 
-
 ## Remove the release
 
 Load retained context, retain needed diagnostics and complete [whole-application stop](#stop). Confirm all dedicated execution has ended and the required recovery point and credentials survive removal. Finalize while the controller remains alive:
-
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" delete paperlessapplication/paperless --wait=true --timeout=10m
@@ -1170,7 +1165,6 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc,secrets
 Finalization removes owned execution and access, but retains claims, data, Secrets and the original claim-owner annotations. A new application cannot acquire those retired claims; reconstruct on independent storage. Do not clear ownership bindings, bypass finalizers or delete the controller/namespace first. A timeout is not authorization to force deletion.
 
 Recovery after removal uses an independent target and a supported backup, not adoption of old management resources or manual marker removal. Namespace/PVC deletion needs a separate data-disposition decision. Infrastructure and owned DNS cleanup are separate; never delete shared CRDs, external services or backup history as application cleanup.
-
 
 ## OIDC, MFA and token recovery
 
@@ -1194,15 +1188,15 @@ The consistent point is one native PostgreSQL custom-format dump plus owned appl
 
 Worker replacement, task revocation and warm shutdown alone do not establish completed work or writer/descendant termination. The package therefore settles work before capture and explicitly checks termination; it does not add task replay or reconciliation to native startup.
 
-| Mutable state | Capture and reconstruction boundary |
-| --- | --- |
-| PostgreSQL metadata, document versions/relationships, users/passwords/groups/grants, workflow definitions and execution history, task outcomes, settings, social identity and MFA authenticators | Native `pg_dump`/`pg_restore`, then automatic native migrations. All application tables and native timestamp precision are retained. Audit history includes what the source actually recorded; capture does not create missing history. |
-| Originals, version files, archive renditions, thumbnails and share-link bundles | Owned media copied under the same stopped-writer boundary; inventory sizes and SHA-256 hashes verified before reconstruction. |
-| Consume directory, API/browser scratch inputs and Redis queued/unacknowledged work | Pending inputs persist on owned storage. `PAPERLESS_SCRATCH_DIR` selects `/usr/src/paperless/data/scratch`; native initialization sets permissions and native processing cleans completed inputs. Capture requires settled work and refuses unresolved inputs. A successful point contains completed work; reconstruction uses empty target Redis, not replay of predecessor queues. |
-| Search index and derived classifier data | Owned data retained; native migration/reindex completes before target admission. A 3.3.0 point is restored with its matching runtime, then the 3.3.1 native schema 3 → 4 reindex runs automatically. |
-| DRF API tokens and Django browser sessions | Retained in the database, subject to native expiry and the original Paperless key. Later revocations, rotations, logout and permission changes require recovery review. |
-| Paperless secret key, configuration, TLS, selected OIDC inputs, backup credentials/encryption key | Independently retained inputs, not available solely inside the encrypted point. External services retain their own authority. |
-| Capture staging and local binding/transition records | Target-local coordination and publication retry, excluded from reconstructed application state. The package's `bartl_binding` table is excluded from the dump; the target creates its own database/file binding. Replacement never copies predecessor operation records, runtime intent or Kubernetes ownership. |
+| Mutable state                                                                                                                                                                                    | Capture and reconstruction boundary                                                                                                                                                                                                                                                                                                                                                  |
+| ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ | ------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------------ |
+| PostgreSQL metadata, document versions/relationships, users/passwords/groups/grants, workflow definitions and execution history, task outcomes, settings, social identity and MFA authenticators | Native `pg_dump`/`pg_restore`, then automatic native migrations. All application tables and native timestamp precision are retained. Audit history includes what the source actually recorded; capture does not create missing history.                                                                                                                                              |
+| Originals, version files, archive renditions, thumbnails and share-link bundles                                                                                                                  | Owned media copied under the same stopped-writer boundary; inventory sizes and SHA-256 hashes verified before reconstruction.                                                                                                                                                                                                                                                        |
+| Consume directory, API/browser scratch inputs and Redis queued/unacknowledged work                                                                                                               | Pending inputs persist on owned storage. `PAPERLESS_SCRATCH_DIR` selects `/usr/src/paperless/data/scratch`; native initialization sets permissions and native processing cleans completed inputs. Capture requires settled work and refuses unresolved inputs. A successful point contains completed work; reconstruction uses empty target Redis, not replay of predecessor queues. |
+| Search index and derived classifier data                                                                                                                                                         | Owned data retained; native migration/reindex completes before target admission. A 3.3.0 point is restored with its matching runtime, then the 3.3.1 native schema 3 → 4 reindex runs automatically.                                                                                                                                                                                 |
+| DRF API tokens and Django browser sessions                                                                                                                                                       | Retained in the database, subject to native expiry and the original Paperless key. Later revocations, rotations, logout and permission changes require recovery review.                                                                                                                                                                                                              |
+| Paperless secret key, configuration, TLS, selected OIDC inputs, backup credentials/encryption key                                                                                                | Independently retained inputs, not available solely inside the encrypted point. External services retain their own authority.                                                                                                                                                                                                                                                        |
+| Capture staging and local binding/transition records                                                                                                                                             | Target-local coordination and publication retry, excluded from reconstructed application state. The package's `bartl_binding` table is excluded from the dump; the target creates its own database/file binding. Replacement never copies predecessor operation records, runtime intent or Kubernetes ownership.                                                                     |
 
 The profile covers API/browser intake and metadata-assignment workflows. Mail polling, remote OCR/AI, custom scripts, external-effect workflows, shared databases/brokers and optional DB read caching are not implicitly qualified. PostgreSQL and Redis are dedicated owned components. Full database preservation removes export-specific token/session omissions and timestamp truncation; it does not recover changes after the selected point or establish Paperless-local MFA qualification.
 
@@ -1232,7 +1226,6 @@ A recovery point reflects records and security state at capture, not later delet
 
 Where evidence is insufficient, keep affected access/processing closed and resolve the exception with the installation's named records owner. Review cannot reconstruct missing information. Use the independently surviving decision evidence and review responsibilities recorded in the [installation inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md#installation-inputs); retain the review result and unresolved restrictions there, with protected evidence referenced as appropriate. Existing approvals, disposal records and correspondence may suffice; a new decision file is justified only by a demonstrated gap.
 
-
 ## Configuration reference and qualification
 
 The selected archive ships the service interface and static defaults. Inputs under `services.<instance>` include hostname, claims.{storage,database,broker,staging}, configurationSecret, bootstrapSecret, identityProvider or oidc.issuer, optional OIDC clientId/providerId/name, ingress enabled/className/tlsSecret and backup repository or endpoint, enabled, readerSecret/writerSecret, schedule/timeZone/drainSeconds. Unknown selected-service fields fail, including the obsolete `tls` object. `running`, `replicas` and native-version overrides are rejected; the selected package determines native code and supported transitions.
@@ -1252,7 +1245,6 @@ node tests/chart.mjs
 ```
 
 The client-CA regression uses an ephemeral local HTTPS server to check native Requests GET/POST, unchanged default rejection, hostname enforcement and missing/invalid bundles. Its dependency pins match the supported 3.3.1 upstream lock. It does not qualify a running OIDC service; repeat fresh OIDC login against the selected complete bundle using the exact candidate controller/runtime artifacts.
-
 
 Qualify exact artifacts through every applicable [contract case](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#supported-configuration-and-catalogue-evidence): both initialization branches, restart without backup access, durable intent under static changes/controller restart, independent component restart, whole stop, consistent capture, source-independent reconstruction, new work and reconstruction of its next point, native search-schema transition, observation/lookup/integrity/native failures, publication retry, conflicting/stale work, persistent interrupted-transition isolation, independent-target retry and foreign-state protection. Verify original/version/rendition bytes, metadata, grants, workflows and search, not merely Ready or login. Qualify selected OIDC/MFA where used; local authentication needs no Keycloak.
 
@@ -1331,7 +1323,6 @@ node tests/check-library.mjs verify /protected/library-inputs.json
 ```
 
 Only synthetic documents with titles beginning `Synthetic ` are allowed. Inputs contain `url`, `tokensFile` (admin/reader/denied test-role tokens), `expectedFile`, `fixturesDir`, `files` (route/file with optional actor/deniedActors), `searches` (query/ids with optional actor) and `readOnlyDocument`. Include required versions/renditions. Baseline precedes capture; verify follows each transition with recovered credentials. Keep inputs, tokens, expected state and raw output outside Git; retain exact artifacts, concise results and material limits in the existing release/integration record.
-
 
 ## Building and publishing
 
