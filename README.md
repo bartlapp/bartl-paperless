@@ -174,6 +174,59 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" create secret tls "$TLS_SECRET" \
 
 No chart mode or issuer setting is needed. Keep the Secret available independently of application lifecycle; Traefik adopts its certificate updates. Continue with dependency preparation for a new installation, or return to the recovery procedure that sent you here.
 
+## Retain application inputs
+
+With the installation's selected `pass` store, declare the complete input set before preparing credentials: `secret-key`, `database-password`, `bootstrap-password`, and `oidc-client-secret` only when OIDC is selected. For each key, set `INPUT_KEY` explicitly and run this selection block:
+
+```bash
+set +x
+set -euo pipefail
+case "$INPUT_KEY" in
+  secret-key|database-password|bootstrap-password|oidc-client-secret) SECRET_FORMAT=hex ;;
+  *) exit 1 ;;
+esac
+export INPUT_OWNER_KIND=service INPUT_OWNER_ID="$INSTANCE"
+export INPUT_PURPOSE="Paperless $INPUT_KEY"
+export INPUT_FILE="$INSTALL_DIR/protected/$INPUT_KEY"
+INPUT_ID=$(yq -o=json '.protectedInputs // {}' "$VALUES" |
+  jq -r --arg instance "$INSTANCE" --arg purpose "$INPUT_PURPOSE" '
+    [to_entries[] | select(.value.owner == {kind:"service",id:$instance} and
+      .value.purpose == $purpose)] |
+    if length > 1 then error("Ambiguous input binding") else .[0].key // "" end') || exit 1
+if [ -z "$INPUT_ID" ]; then
+  read -r -p 'Protected-input ID (lowercase, at most 63 characters): ' INPUT_ID
+fi
+[[ "$INPUT_ID" =~ ^[a-z0-9]([a-z0-9-]*[a-z0-9])?$ ]] && [ "${#INPUT_ID}" -le 63 ] || exit 1
+export INPUT_ID
+INPUT_ENTRY=$(INPUT="$INPUT_ID" yq -r '.protectedInputs[strenv(INPUT)].credential.passEntry // ""' "$VALUES")
+if [ -z "$INPUT_ENTRY" ]; then
+  read -r -p 'Pass entry (without .gpg): ' INPUT_ENTRY
+fi
+export INPUT_ENTRY SECRET_FORMAT
+```
+
+Follow [Retain a protected input](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-protected-input), skipping its interactive selection block. Validate all bindings before use. For genuinely new application keys/passwords, follow [Generate a genuinely new secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#generate-a-genuinely-new-secret) with the selected hex format. Existing entries are retrieved, never regenerated; existing supplied files use [Import an existing protected file](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#import-an-existing-protected-file). Provider-issued OIDC secrets use [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-supplied-secret), not generation.
+
+After encrypted readback succeeds, use [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retrieve-protected-inputs), preserving this required set and selecting each name as `INPUT` for its source/destination and retrieval blocks:
+
+```bash
+INPUT_KEYS=(secret-key database-password bootstrap-password)
+if yq -e '.oidc.requests[strenv(INSTANCE)] != null' "$INSTALL_DIR/paperless-connections.yaml" >/dev/null; then
+  INPUT_KEYS+=(oidc-client-secret)
+fi
+REQUIRED_INPUTS=()
+for key in "${INPUT_KEYS[@]}"; do
+  INPUT=$(yq -o=json '.protectedInputs // {}' "$VALUES" |
+    jq -er --arg instance "$INSTANCE" --arg purpose "Paperless $key" '
+      [to_entries[] | select(.value.owner == {kind:"service",id:$instance} and
+        .value.purpose == $purpose)] |
+      if length == 1 then .[0].key else error("Missing or ambiguous required input") end') || exit 1
+  REQUIRED_INPUTS+=("$INPUT")
+done
+```
+
+Retrieval verifies matching existing working files and refuses mismatches. Bootstrap username is a chosen nonsecret value, not another generated credential. Standalone operation without `pass` uses the same working files from independently decryptable custody; the native generation block below applies only to that path and genuinely new identities. Retain and verify custody before creating runtime Secrets.
+
 ## Optional identity and backup
 
 ### External OIDC
@@ -191,7 +244,7 @@ PAPERLESS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "
 yq '.oidc.requests[strenv(INSTANCE)]' "$INSTALL_DIR/paperless-connections.yaml"
 ```
 
-Register that client at the provider and retain its client secret without a newline at INSTALL_DIR/protected/oidc-client-secret. Do not generate a replacement during resumption or recovery. No OIDC choice means no identity-provider dependency. Use the next section instead for composed Keycloak.
+Register that client at the provider. Select `INPUT_KEY=oidc-client-secret` at [Retain application inputs](#retain-application-inputs) before importing the provider's actual secret; use the shared supplied-secret checkpoint for a native response or import an already supplied file. Retrieve the verified value without a newline at `$INSTALL_DIR/protected/oidc-client-secret`. Standalone operators retain those same supplied bytes independently. Do not generate a replacement during resumption or recovery. No OIDC choice means no identity-provider dependency. Use the next section instead for composed Keycloak.
 
 ### Compose with an existing Keycloak
 
@@ -298,19 +351,45 @@ printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
     --header 'Content-Type: application/json' --data-binary "@$CLIENT_WORK/client.json"
 ```
 
-Retrieve the issued secret with GET, not POST (which rotates it). For an already retained secret, compare the retrieved bytes and coordinate any mismatch instead of replacing them:
+#### Retrieve the existing client secret
+
+Retrieve the issued secret with GET, not POST (which rotates it). Before this block, store-backed operators select `INPUT_KEY=oidc-client-secret` at [Retain application inputs](#retain-application-inputs) and complete shared binding validation, but not generation or retrieval. The native value goes directly to encrypted custody without a plaintext response file:
 
 ```bash
+set +x
+unset INPUT_VALUE
 printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
   curl --config - --fail-with-body --silent --show-error --get "$ADMIN_URL/clients" \
     --data-urlencode "clientId=$OIDC_CLIENT_ID" > "$CLIENT_WORK/clients.json"
 CLIENT_UUID=$(jq -er --arg id "$OIDC_CLIENT_ID" '[.[] | select(.clientId == $id)] |
   if length == 1 then .[0].id else error("Expected exactly one client") end' "$CLIENT_WORK/clients.json")
-printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
-  curl --config - --fail-with-body --silent --show-error "$ADMIN_URL/clients/$CLIENT_UUID/client-secret" > "$CLIENT_WORK/secret.json"
-jq -erj '.value | select(length > 0)' "$CLIENT_WORK/secret.json" > "$CLIENT_WORK/secret"
-(set -o noclobber; cat "$CLIENT_WORK/secret" > "$INSTALL_DIR/protected/oidc-client-secret")
+INPUT_VALUE=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
+  curl --config - --fail-with-body --silent --show-error "$ADMIN_URL/clients/$CLIENT_UUID/client-secret" |
+  jq -erj '.value | select(type == "string" and length > 0)') || exit 1
 unset TOKEN
+```
+
+With `pass`, now run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-supplied-secret) with this `INPUT_ID` and unexported `INPUT_VALUE`; it compares an existing entry and refuses mismatches without mutating the provider. Then retrieve `INPUT="$INPUT_ID"` through shared retrieval into the recorded working file. Without `pass`, compare or publish the supplied bytes directly:
+
+```bash
+(
+  set -euo pipefail
+  FILE="$INSTALL_DIR/protected/oidc-client-secret"
+  test ! -L "$FILE"
+  if [ -e "$FILE" ]; then
+    test -f "$FILE"
+    printf '%s' "$INPUT_VALUE" | cmp -s "$FILE" -
+  else
+    set -o noclobber
+    printf '%s' "$INPUT_VALUE" > "$FILE"
+  fi
+)
+unset INPUT_VALUE
+```
+
+Run only the applicable custody branch above. After successful retention/retrieval, remove the preparation-only response files:
+
+```bash
 rm -r "$CLIENT_WORK"
 ```
 
@@ -390,7 +469,7 @@ Omission means no backup; explicit backup.enabled: false disables it. Default sc
 
 ## Prepare application credentials and configuration
 
-For fresh initialization only, generate the independent Paperless key and database/bootstrap passwords once in an empty input directory. For recovery, restore retained inputs instead; never replace PAPERLESS_SECRET_KEY for a restored library.
+For fresh initialization with `pass`, complete [Retain application inputs](#retain-application-inputs) and retrieve the verified independent Paperless key and database/bootstrap passwords. For recovery, retrieve retained inputs instead; never replace PAPERLESS_SECRET_KEY for a restored library. Only standalone operation without `pass` generates the new credentials directly into empty working files:
 
 ```bash
 (
@@ -398,9 +477,60 @@ For fresh initialization only, generate the independent Paperless key and databa
   for key in secret-key database-password bootstrap-password; do
     openssl rand -hex 32 | tr -d '\n' > "$INSTALL_DIR/protected/$key"
   done
+)
+```
+
+Both paths select the nonsecret bootstrap username:
+
+```bash
+(
+  set -o noclobber
   printf admin > "$INSTALL_DIR/protected/bootstrap-user"
 )
 ```
+
+### Recover working inputs on a replacement
+
+After selecting the replacement deployment, retarget this instance's retained application-input destinations before retrieval. This moves disposable working copies, not secret ownership: preserve encrypted entries and additional consumers. Do not retarget inputs still needed at an independently active destination. Standalone operators instead supply the same retained files under the target `protected/` directory.
+
+```bash
+(
+  set -euo pipefail
+  case "$INSTALL_DIR" in "$WORK_DIR"/*) ;; *) exit 1 ;; esac
+  for key in secret-key database-password oidc-client-secret; do
+    INPUT_ID=$(yq -o=json '.protectedInputs // {}' "$VALUES" |
+      jq -r --arg instance "$INSTANCE" --arg purpose "Paperless $key" '
+        [to_entries[] | select(.value.owner == {kind:"service",id:$instance} and
+          .value.purpose == $purpose)] |
+        if length > 1 then error("Ambiguous input binding") else .[0].key // "" end') || exit 1
+    if [ -n "$INPUT_ID" ]; then
+      export INPUT_ID INPUT_DESTINATION="${INSTALL_DIR#"$WORK_DIR"/}/protected/$key"
+      yq -e '.protectedInputs[strenv(INPUT_ID)].destination.file | type == "!!str"' "$VALUES" >/dev/null
+      yq -i '.protectedInputs[strenv(INPUT_ID)].destination.file = strenv(INPUT_DESTINATION)' "$VALUES"
+    fi
+  done
+)
+```
+
+Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record), then [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retrieve-protected-inputs) with this operation's required set, selecting each name as `INPUT` for its source/destination and retrieval blocks:
+
+```bash
+INPUT_KEYS=(secret-key database-password)
+if yq -e '.oidc.requests[strenv(INSTANCE)] != null' "$INSTALL_DIR/paperless-connections.yaml" >/dev/null; then
+  INPUT_KEYS+=(oidc-client-secret)
+fi
+REQUIRED_INPUTS=()
+for key in "${INPUT_KEYS[@]}"; do
+  INPUT=$(yq -o=json '.protectedInputs // {}' "$VALUES" |
+    jq -er --arg instance "$INSTANCE" --arg purpose "Paperless $key" '
+      [to_entries[] | select(.value.owner == {kind:"service",id:$instance} and
+        .value.purpose == $purpose)] |
+      if length == 1 then .[0].key else error("Missing or ambiguous required input") end') || exit 1
+  REQUIRED_INPUTS+=("$INPUT")
+done
+```
+
+Missing required bindings block store-backed recovery. Matching target files are verified; mismatches stop recovery rather than being overwritten. Bootstrap credentials remain retained at their original binding, not delivered to restored state. Changing bootstrap files never changes an existing native administrator password; retain an authorized current credential after a native account-password change. Preserve the Paperless key unchanged for restored history. A database-password change requires coordinated native PostgreSQL role and client configuration changes; generating another bootstrap/database file does not rotate existing native state.
 
 ### Custom client CA trust
 
@@ -537,6 +667,74 @@ First check Paperless's native **System Status** with the existing administrator
 
 Through real HTTPS, verify the installation's agreed useful behavior: local login or the selected OIDC login, document intake/processing, search and original download. Check the grants and workflows actually used by this installation. Verify fresh provider MFA where selected. [OIDC, MFA and token recovery](#oidc-mfa-and-token-recovery) lists the native reader permissions. The full synthetic-library matrix belongs to [package qualification](#maintainer-procedures-and-evidence), not every installation or restart.
 
+### Authenticate for a Keycloak secret read
+
+Use this read-only handoff for a later secret rotation, not the realm/client creation blocks. In the retained consumer context, select the recorded Keycloak deployment. Supply the authorized current administrator files at `$INSTALL_DIR/protected/keycloak-admin/{username,password}` as in [Compose with an existing Keycloak](#compose-with-an-existing-keycloak), with the same validating curl trust. The retained provider declaration must be current; refresh a missing/outdated declaration through the provider's [recorded-chart preparation](https://github.com/bartlapp/bartl-keycloak/blob/main/README.md#prepare-the-recorded-chart-for-helm-operations), not provider reinstallation.
+
+```bash
+set +x
+set -euo pipefail
+read -r -p 'Recorded Keycloak deployment: ' KC_DEPLOYMENT
+export KC_DEPLOYMENT
+KC_INSTANCE=$(yq -er '.deployments[strenv(KC_DEPLOYMENT)].instance' "$VALUES")
+KC_CLUSTER=$(yq -er '.deployments[strenv(KC_DEPLOYMENT)].cluster' "$VALUES")
+KC_DIR="$WORK_DIR/clusters/$KC_CLUSTER/applications/$KC_INSTANCE"
+if [ "$KC_DEPLOYMENT" != "$KC_INSTANCE" ]; then
+  KC_DIR="$KC_DIR/deployments/$KC_DEPLOYMENT"
+fi
+export KC_INSTANCE
+yq -e '.services[strenv(INSTANCE)].identityProvider == strenv(KC_INSTANCE) and
+  .resolved.oidc.bindings[strenv(INSTANCE)].provider == strenv(KC_INSTANCE)' "$VALUES" >/dev/null
+KC_CONNECTIONS="$KC_DIR/connections.yaml"
+KC_URL=$(yq -er '.services[strenv(KC_INSTANCE)].endpoints.https.url' "$KC_CONNECTIONS")
+OIDC_ISSUER=$(yq -er '.resolved.oidc.bindings[strenv(INSTANCE)].issuer' "$VALUES")
+OIDC_CLIENT_ID=$(yq -er '.resolved.oidc.bindings[strenv(INSTANCE)].clientId' "$VALUES")
+ADMIN_DIR="$INSTALL_DIR/protected/keycloak-admin"
+CLIENT_WORK=$(mktemp -d "$INSTALL_DIR/protected/keycloak-client.XXXXXX")
+unset TOKEN
+TOKEN=$(curl --fail-with-body --silent --show-error "$KC_URL/realms/master/protocol/openid-connect/token" \
+  --data-urlencode client_id=admin-cli --data-urlencode grant_type=password \
+  --data-urlencode "username@$ADMIN_DIR/username" --data-urlencode "password@$ADMIN_DIR/password" |
+  jq -er '.access_token | select(type == "string" and length > 0)') || exit 1
+REALM=${OIDC_ISSUER##*/}
+REALM_PATH=$(jq -nr --arg realm "$REALM" '$realm | @uri')
+ADMIN_URL="$KC_URL/admin/realms/$REALM_PATH"
+```
+
+Run only the GET extraction block at [Retrieve the existing client secret](#retrieve-the-existing-client-secret). It returns the actual secret in unexported `INPUT_VALUE` and unsets `TOKEN`. Return to rotation for encrypted retention, replacement of the disposable working file and cleanup; do not run the realm/client creation blocks.
+
+### Rotate the OIDC client secret
+
+Keep the same provider, issuer and client ID. Coordinate the authorized native provider rotation and login interruption; changing the identity binding is not secret rotation. No capture or native transition may be executing. In the [retained deployment context](#load-retained-context), store-backed operators select `INPUT_KEY=oidc-client-secret` with [Retain application inputs](#retain-application-inputs), stopping after the selection block. Select a new encrypted entry, retaining the former entry for coordinated rollback:
+
+```bash
+PREVIOUS_ENTRY="$INPUT_ENTRY"
+read -r -p 'New OIDC secret pass entry (without .gpg): ' INPUT_ENTRY
+test -n "$INPUT_ENTRY" && test "$INPUT_ENTRY" != "$PREVIOUS_ENTRY" || exit 1
+case "$INPUT_ENTRY" in /*|*/|*.gpg|-*|~*) exit 1 ;; esac
+case "/$INPUT_ENTRY/" in */../*|*/./*|*//*) exit 1 ;; esac
+test ! -e "$PASSWORD_STORE_DIR/$INPUT_ENTRY.gpg" && test ! -L "$PASSWORD_STORE_DIR/$INPUT_ENTRY.gpg" || exit 1
+export INPUT_ENTRY
+yq -i '.protectedInputs[strenv(INPUT_ID)].credential.passEntry = strenv(INPUT_ENTRY)' "$VALUES"
+```
+
+Run shared binding validation. Supply the actual new provider value in unexported `INPUT_VALUE`: for composed Keycloak follow [Authenticate for a Keycloak secret read](#authenticate-for-a-keycloak-secret-read) and its GET-only extraction handoff; for another provider, unset `INPUT_VALUE` before assigning its native secret-read result. Then run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-supplied-secret). Retain the old working file until encrypted readback succeeds. Then remove only that disposable OIDC working file and retrieve `INPUT="$INPUT_ID"` to the recorded destination; recovery retargets that destination when replacing a deployment. Remove `CLIENT_WORK` after successful retrieval when the Keycloak handoff created it. Standalone operators supply and independently retain the actual new provider secret at the same working path.
+
+[Prepare the chart-backed operation](#prepare-a-chart-backed-operation), then run [Render configuration](#render-configuration). Apply it without starting an intentionally stopped instance:
+
+```bash
+APPLICATION=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json)
+RUNNING=$(jq -er '.spec.running | tostring' <<< "$APPLICATION")
+REPLICAS=$(jq -er '.spec.replicas // 1' <<< "$APPLICATION")
+if [ "$RUNNING" = true ] && [ "$REPLICAS" -gt 0 ]; then
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout restart deployment/paperless
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout status deployment/paperless --timeout=10m
+  kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless --for=condition=Ready --timeout=20m
+fi
+```
+
+For a running application with positive replicas, check a fresh provider login and existing account permissions through [Verify useful behavior](#verify-useful-behavior). A stopped or zero-replica application uses the new value when it is explicitly started or scaled up; rotation does not change either intent.
+
 ## Resume an existing deployment
 
 ### Load retained context
@@ -582,6 +780,8 @@ helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
 PAPERLESS_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$INSTALL_DIR/paperless-connections.yaml")
 PAPERLESS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$INSTALL_DIR/paperless-connections.yaml")
 ```
+
+When configuration work needs missing application working files, use the required-set and shared retrieval blocks under [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement), without retargeting the existing deployment. Read current encrypted entries from their retained bindings; do not generate identity, reset bootstrap credentials or fetch runtime Secrets.
 
 ## Capture, publication and retry
 
@@ -802,7 +1002,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" delete ingress/paperless-review --ign
 kubectl --context "$KUBE_CONTEXT" -n "$NS" delete middleware/paperless-review --ignore-not-found
 ```
 
-Return to the original source-administration terminal and [load the source's retained context](#load-retained-context), not the replacement deployment. Start the intact source:
+Return to the original source-administration terminal and [load the source's retained context](#load-retained-context), not the replacement deployment. With the store-backed installation, first run only the retargeting block at [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement) in this source context. It restores source destinations while preserving encrypted entries, owners and consumers. Then [prepare the source's chart-backed operation](#prepare-a-chart-backed-operation), run the recovery section's validator and required-set retrieval blocks, and require source working files to match retained custody before rotation or resumption. Do not generate or reset credentials. Standalone operators preserve the source's independently retained existing inputs. Start the intact source:
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch paperlessapplication/paperless \
@@ -898,17 +1098,21 @@ spec:
 EOF
 done
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc
-mkdir "$INSTALL_DIR/protected"
-for key in secret-key database-password; do
-  cp "$SOURCE_DIR/protected/$key" "$INSTALL_DIR/protected/$key"
-done
-if [ -f "$SOURCE_DIR/protected/oidc-client-secret" ]; then
-  cp "$SOURCE_DIR/protected/oidc-client-secret" "$INSTALL_DIR/protected/oidc-client-secret"
+mkdir -p "$INSTALL_DIR/protected"
+if ! yq -e '.credentials.passStore != null' "$VALUES" >/dev/null; then
+  for key in secret-key database-password; do
+    cp "$SOURCE_DIR/protected/$key" "$INSTALL_DIR/protected/$key"
+  done
+  if [ -f "$SOURCE_DIR/protected/oidc-client-secret" ]; then
+    cp "$SOURCE_DIR/protected/oidc-client-secret" "$INSTALL_DIR/protected/oidc-client-secret"
+  fi
 fi
 if [ -d "$SOURCE_DIR/protected/client-ca" ]; then
   cp -R "$SOURCE_DIR/protected/client-ca" "$INSTALL_DIR/protected/client-ca"
 fi
 ```
+
+With the selected `pass` store, now run [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement) in this target shell before any runtime Secret creation. It retrieves the original encrypted values directly to the target, without requiring source plaintext. Later OIDC rotation reads this retargeted binding. Standalone operators verify independent custody of the copied originals.
 
 The protected copy supplies the original Paperless key, database password and OIDC client secret, not source-local database/media or ownership annotations. For a surviving secondary, select its URL in backup.repository (or refresh the existing composed binding) and supply its repository-scoped append-only transport credential, retained encryption key and optional CA in target `repository/`, as described in [Supply repository credentials](#supply-repository-credentials). Preserve its destination snapshot identity rather than assuming primary IDs. For an unchanged surviving repository, restore the retained original repository files. Both operation bindings share one Secret by default; explicit bindings remain supported.
 
@@ -1143,6 +1347,8 @@ Recovery after removal uses an independent target and a supported backup, not ad
 For permanent retirement, use the installed-placement inputs captured before uninstall above, or independently retained verified bindings for an already absent source. Missing inputs block namespace/cluster disposal.
 
 Follow Base's [application certificate removal](https://github.com/bartlapp/base-k3s/blob/main/docs/k3s.md#remove-application-certificate), keeping issuer/controller/webhook/keys available through challenge cleanup. Then follow [Remove unused service DNS assignments](https://github.com/bartlapp/base-k3s/blob/main/README.md#remove-unused-service-dns-assignments) for `PAPERLESS_HOST`. Retain certificates and names used by a replacement; remove only inspected exclusively owned DNS values and verify provider plus authoritative/public absence.
+
+Keep the service's protected-input records and encrypted entries for retained history or a replacement. Before separately authorized deletion of a service/deployment record, inspect its protected-input owners and consumers: retain referenced owners or deliberately remove only obsolete inventory references as part of that retirement, preserving encrypted entries and references still needed elsewhere. Run the shared installation validator afterward; dangling owners/consumers block completion.
 
 ## OIDC, MFA and token recovery
 

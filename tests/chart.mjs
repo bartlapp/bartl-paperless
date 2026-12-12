@@ -57,13 +57,15 @@ check('new-service entry preserves the supplied installation and selected cluste
     assert.deepEqual(result.stdout.trim().split('\n'), [cluster, work, values, 'supplied-west', 'supplied-context']);
   } finally { rmSync(directory, {recursive: true, force: true}); }
 });
-check('replacement copies application inputs without bootstrap or provider administration', () => {
+check('replacement copies standalone inputs and hands store-backed recovery to retained bindings', () => {
   const readme = readFileSync(new URL('../README.md', import.meta.url), 'utf8');
-  const script = readme.match(/mkdir "\$INSTALL_DIR\/protected"\nfor key in secret-key database-password;[\s\S]*?(?=\n```)/)?.[0];
+  const script = readme.match(/mkdir -p "\$INSTALL_DIR\/protected"\nif ! yq -e '\.credentials\.passStore != null'[\s\S]*?(?=\n```)/)?.[0];
   assert(script, 'exercise the documented replacement input copy');
   const directory = mkdtempSync(join(tmpdir(), 'paperless-replacement-inputs-'));
   try {
     const source = join(directory, 'source'), target = join(directory, 'target');
+    const values = join(directory, 'installation.yaml');
+    writeFileSync(values, JSON.stringify({}));
     const inputs = join(source, 'protected');
     mkdirSync(join(inputs, 'client-ca'), {recursive: true});
     mkdirSync(join(inputs, 'keycloak-admin'));
@@ -78,7 +80,7 @@ check('replacement copies application inputs without bootstrap or provider admin
         rmSync(join(inputs, 'client-ca'), {recursive: true});
       }
       const result = spawnSync('bash', ['-euc', script], {
-        encoding: 'utf8', env: {...process.env, SOURCE_DIR: source, INSTALL_DIR: target},
+        encoding: 'utf8', env: {...process.env, SOURCE_DIR: source, INSTALL_DIR: target, VALUES: values},
       });
       assert.equal(result.status, 0, result.stderr);
       assert.deepEqual(readdirSync(join(target, 'protected')).sort(),
@@ -89,6 +91,27 @@ check('replacement copies application inputs without bootstrap or provider admin
       if (optional) assert.equal(readFileSync(join(target, 'protected/client-ca/ca-bundle.pem'), 'utf8'), 'retained-ca');
       rmSync(target, {recursive: true});
     }
+    for (const key of ['secret-key', 'database-password']) {
+      rmSync(join(inputs, key));
+      mkdirSync(target);
+      const missing = spawnSync('bash', ['-euc', script], {
+        encoding: 'utf8', env: {...process.env, SOURCE_DIR: source, INSTALL_DIR: target, VALUES: values},
+      });
+      assert.notEqual(missing.status, 0, `missing standalone ${key} must stop replacement`);
+      rmSync(target, {recursive: true});
+      writeFileSync(join(inputs, key), `retained-${key}`);
+    }
+    // Store-backed recovery must not depend on surviving source plaintext.
+    for (const key of ['secret-key', 'database-password']) rmSync(join(inputs, key));
+    writeFileSync(values, JSON.stringify({credentials: {passStore: 'selected-store'}}));
+    mkdirSync(target);
+    const storeBacked = spawnSync('bash', ['-euc', script], {
+      encoding: 'utf8', env: {...process.env, SOURCE_DIR: source, INSTALL_DIR: target, VALUES: values},
+    });
+    assert.equal(storeBacked.status, 0, storeBacked.stderr);
+    assert.deepEqual(readdirSync(join(target, 'protected')), [],
+      'encrypted application inputs are retrieved by the subsequent shared recovery handoff, not copied from source');
+    assert.match(readme, /With the selected `pass` store, now run \[Recover working inputs on a replacement\]\(#recover-working-inputs-on-a-replacement\)/);
   } finally { rmSync(directory, {recursive: true, force: true}); }
 });
 
