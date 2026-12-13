@@ -145,6 +145,8 @@ Inspect the selected ingress address, create or deliberately update only the aut
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik -o wide
+INGRESS_IPV4=$(kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik \
+  -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
 printf '%s\n' "$PAPERLESS_HOST"
 dig "$PAPERLESS_HOST" A +trace
 dig @1.1.1.1 +short "$PAPERLESS_HOST" A
@@ -152,6 +154,8 @@ dig @8.8.8.8 +short "$PAPERLESS_HOST" A
 ```
 
 Require authoritative/public answers reaching this ingress before activating production access. Certificate preparation does not require a published application route.
+
+For hosting.de, set `DNS_HOST="$PAPERLESS_HOST"` and `DNS_IPV4="$INGRESS_IPV4"` (or use the independently supplied ingress address). Complete Base's [initial service-DNS procedure](https://github.com/bartlapp/base-k3s/blob/main/README.md#prepare-service-dns), including publication verification, using the authorized zone and separate operator credential; return here for TLS. Other selected providers retain their native interface with the same ownership boundaries.
 
 ### Prepare the TLS Secret
 
@@ -1141,11 +1145,15 @@ Inspect the target ingress and point the authorized hostname to it. Require auth
 
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik -o wide
+INGRESS_IPV4=$(kubectl --context "$KUBE_CONTEXT" -n kube-system get service traefik \
+  -o jsonpath='{.status.loadBalancer.ingress[0].ip}')
 printf '%s\n' "$PAPERLESS_HOST"
 dig "$PAPERLESS_HOST" A +trace
 dig @1.1.1.1 +short "$PAPERLESS_HOST" A
 dig @8.8.8.8 +short "$PAPERLESS_HOST" A
 ```
+
+For hosting.de, set `DNS_HOST="$PAPERLESS_HOST"` and `DNS_IPV4="$INGRESS_IPV4"`; supply `DNS_SOURCE_IPV4` from the independently retained source routing/infrastructure assignment, not a live DNS answer. Complete Base's [Change a service address](https://github.com/bartlapp/base-k3s/blob/main/README.md#change-a-service-address), including publication/client-route verification, preserving record ID/TTL; then return here. Other selected providers retain their native interface and these ownership boundaries.
 
 ### Reconstruct, review and activate
 
