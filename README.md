@@ -1153,7 +1153,7 @@ dig @1.1.1.1 +short "$PAPERLESS_HOST" A
 dig @8.8.8.8 +short "$PAPERLESS_HOST" A
 ```
 
-For hosting.de, set `DNS_HOST="$PAPERLESS_HOST"` and `DNS_IPV4="$INGRESS_IPV4"`; supply `DNS_SOURCE_IPV4` from the independently retained source routing/infrastructure assignment, not a live DNS answer. Complete Base's [Change a service address](https://github.com/bartlapp/base-k3s/blob/main/README.md#change-a-service-address), including publication/client-route verification, preserving record ID/TTL; then return here. Other selected providers retain their native interface and these ownership boundaries.
+For hosting.de, when an independently retained source assignment is already available, set `DNS_HOST="$PAPERLESS_HOST"`, `DNS_IPV4="$INGRESS_IPV4"` and `DNS_SOURCE_IPV4` to that assignment, then follow Base's [Change a service address](https://github.com/bartlapp/base-k3s/blob/main/README.md#change-a-service-address). Preserve record ID/TTL and complete its publication/client-route verification before returning here.
 
 ### Reconstruct, review and activate
 
