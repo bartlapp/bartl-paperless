@@ -745,7 +745,7 @@ In direnv-hooked Bash, enter the actual retained deployment directory; replaceme
 cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1/applications/paperless"
 ```
 
-At the next prompt, the selector has loaded this deployment's recorded cluster access, namespace, release and installation paths:
+At the next prompt, the direnv deployment context file (`.envrc`) has loaded this deployment's recorded cluster access, namespace, release and installation paths:
 
 ```bash
 set -euo pipefail
