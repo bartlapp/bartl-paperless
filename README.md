@@ -1508,24 +1508,65 @@ Only synthetic documents with titles beginning `Synthetic ` are allowed. Inputs 
 
 Source/registry policy and authorization precede remote writes. Never reuse published versions, silently change existing visibility/access or rebuild after qualification. For chart-only changes, select a new chart version and retain the existing pinned runtime/controller images; package once and retain SHA256SUMS plus OCI/image identities with the release.
 
-Runtime changes require an authorized Linux amd64 builder with Podman, Skopeo, Helm, yq and sha256sum. Set the new chart version, then:
+Controller or native-runtime changes require an authorized Linux amd64 builder with Podman, Skopeo, Helm, yq and sha256sum. From a clean source checkout, use Bash with `set -euo pipefail`; select and commit the new chart version before building. Choose exactly one build path below, with a new owned `OUT` directory, then continue with the shared custody and publication steps.
+
+### Controller-only changes
+
+When only the controller changes, retain the exact `images.runtime330` and `images.runtime331` pins in `chart/defaults.yaml`. Build only `Controller.Dockerfile`; retrieve and verify the unchanged runtimes by those digests instead of rebuilding them:
 
 ```bash
+BUILD_SCOPE=controller
+OUT=/protected/paperless-candidate
+mkdir "$OUT"
+OUT=$(cd "$OUT" && pwd)
+git rev-parse HEAD > "$OUT/source-revision"
+RELEASE=$(yq -r '.version' chart/Chart.yaml)
+CONTROLLER=ghcr.io/bartlapp/bartl-paperless-controller:$RELEASE
+podman build --platform linux/amd64 --format oci \
+  -f Controller.Dockerfile -t "$CONTROLLER" .
+skopeo copy --preserve-digests --digestfile "$OUT/paperless-controller.digest" \
+  "containers-storage:$CONTROLLER" "oci:$OUT/paperless-controller:$CONTROLLER"
+for native in 3.3.0 3.3.1; do
+  image=$(yq -er ".images.runtime${native//./}" chart/defaults.yaml)
+  skopeo copy --preserve-digests --digestfile "$OUT/paperless-$native.digest" \
+    "docker://$image" "oci:$OUT/paperless-$native:retained"
+  test "$(cat "$OUT/paperless-$native.digest")" = "${image##*@}"
+done
+export IMAGE_CONTROLLER="${CONTROLLER%:*}@$(cat "$OUT/paperless-controller.digest")"
+cp -R chart "$OUT/chart"
+yq -i '.controller.image = strenv(IMAGE_CONTROLLER)' "$OUT/chart/defaults.yaml"
+cmp <(yq '.images' chart/defaults.yaml) <(yq '.images' "$OUT/chart/defaults.yaml")
+yq '{"services": {"paperless": {"controller": {"image": .controller.image}, "images": .images}}}' \
+  "$OUT/chart/defaults.yaml" > "$OUT/image-values.yaml"
+helm package "$OUT/chart" --destination "$OUT"
+(cd "$OUT" && sha256sum -- *.tgz *.digest image-values.yaml source-revision > SHA256SUMS)
+```
+
+### Native-runtime changes
+
+When native runtime inputs change, build all three images through the existing full build:
+
+```bash
+BUILD_SCOPE=all
 OUT=/protected/paperless-candidate
 OUT="$OUT" bash build.sh
 ```
 
-Output contains three OCI image directories, a digest-pinned chart, image-values.yaml, image digests and SHA256SUMS. Retain these exact bytes through the [candidate custody procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md#qualify-the-delivered-path), then qualify them without rebuilding. Candidate upload and stable publication must both be authorized; that authorization may cover the whole sequence.
+### Candidate custody and publication
 
-Before qualification, make the new images retrievable by their pinned digests without publishing the stable chart. With authorized registry access in `REGISTRY_AUTH_FILE`, select an unused candidate tag derived from this build's controller digest:
+Both paths produce three OCI image directories, a digest-pinned chart, image-values.yaml, image digests and SHA256SUMS. For controller-only changes, the runtime directories contain independently retrieved unchanged images; do not retag or republish them. Retain these exact bytes and the source identity through the [candidate custody procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md#qualify-the-delivered-path), then qualify them without rebuilding or repackaging. Candidate upload and stable publication must both be authorized; that authorization may cover the whole sequence. Keep `BUILD_SCOPE` selected above for the following commands.
+
+Before qualification, make changed images retrievable by their pinned digests without publishing the stable chart. With authorized registry access in `REGISTRY_AUTH_FILE`, select an unused candidate tag derived from this build's controller digest. Upload runtimes only for the full build:
 
 ```bash
 RELEASE=$(yq -r '.version' "$OUT/chart/Chart.yaml")
 CANDIDATE="candidate-$RELEASE-$(cut -d: -f2 "$OUT/paperless-controller.digest")"
-skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
-  "oci:$OUT/paperless-3.3.0" "docker://ghcr.io/bartlapp/bartl-paperless-runtime:3.3.0-$CANDIDATE"
-skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
-  "oci:$OUT/paperless-3.3.1" "docker://ghcr.io/bartlapp/bartl-paperless-runtime:3.3.1-$CANDIDATE"
+if [ "$BUILD_SCOPE" = all ]; then
+  skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
+    "oci:$OUT/paperless-3.3.0" "docker://ghcr.io/bartlapp/bartl-paperless-runtime:3.3.0-$CANDIDATE"
+  skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
+    "oci:$OUT/paperless-3.3.1" "docker://ghcr.io/bartlapp/bartl-paperless-runtime:3.3.1-$CANDIDATE"
+fi
 skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
   "oci:$OUT/paperless-controller" "docker://ghcr.io/bartlapp/bartl-paperless-controller:$CANDIDATE"
 ```
@@ -1557,10 +1598,12 @@ Continue with the following `TARGET_PACKAGE_VERSION` derivation and package sele
 
 ```bash
 RELEASE=$(yq -r '.version' "$OUT/chart/Chart.yaml")
-skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
-  "oci:$OUT/paperless-3.3.0" "docker://ghcr.io/bartlapp/bartl-paperless-runtime:3.3.0-$RELEASE"
-skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
-  "oci:$OUT/paperless-3.3.1" "docker://ghcr.io/bartlapp/bartl-paperless-runtime:3.3.1-$RELEASE"
+if [ "$BUILD_SCOPE" = all ]; then
+  skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
+    "oci:$OUT/paperless-3.3.0" "docker://ghcr.io/bartlapp/bartl-paperless-runtime:3.3.0-$RELEASE"
+  skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
+    "oci:$OUT/paperless-3.3.1" "docker://ghcr.io/bartlapp/bartl-paperless-runtime:3.3.1-$RELEASE"
+fi
 skopeo copy --authfile "$REGISTRY_AUTH_FILE" --preserve-digests \
   "oci:$OUT/paperless-controller" "docker://ghcr.io/bartlapp/bartl-paperless-controller:$RELEASE"
 helm push "$OUT/bartl-paperless-$RELEASE.tgz" oci://ghcr.io/bartlapp \
