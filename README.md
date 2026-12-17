@@ -18,7 +18,7 @@ Use the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/op
 
 Supply its existing version-1 installation record, complete cluster/resource references and retained access. HTTPS consumes a prepared namespace-local Kubernetes TLS Secret; the chart does not issue certificates. API/browser intake and native metadata-assignment workflows are covered. Mail polling, remote OCR/AI, custom scripts and external-effect workflows need separate qualification. Do not override DJANGO_SETTINGS_MODULE or the controller-owned database/broker/concurrency topology.
 
-Before relying on the service, agree interruption/data loss, source retirement, backup protection/retention, staging headroom and alert ownership. Captures interrupt intake and retain complete database/file points without automatic pruning. Name the records-review owner and independently surviving evidence of later deletion/hold/access decisions. Complete database capture preserves native timestamp precision and security state at the selected point, not subsequent changes. Paperless-local MFA is not qualified; configured provider TOTP needs its own fresh-login check.
+Before relying on the service, agree interruption/data loss, source retirement, backup protection/retention, staging headroom and alert ownership. Captures interrupt HTTP access and retain complete database/file points without automatic pruning. Name the records-review owner and independently surviving evidence of later deletion/hold/access decisions. Complete database capture preserves native timestamp precision and security state at the selected point, not subsequent changes. Paperless-local MFA is not qualified; configured provider TOTP needs its own fresh-login check.
 
 ## Select cluster access and obtain the release
 
@@ -789,7 +789,9 @@ When configuration work needs missing application working files, use the require
 
 ## Capture, publication and retry
 
-Load [retained context](#load-retained-context) only; no chart preparation is needed. A new capture requires an existing running application, backup configured and sufficient staging. Retrying publication requires a retained complete capture and working repository access, not running writers: leave runtime intent unchanged, including an intentional stop. Both use the request below. Ordinary capture resumes writers when run intent permits it. For a final point followed by ordinary stop, use the atomic request in [Final capture and source stop](#final-capture-and-source-stop).
+Load [retained context](#load-retained-context) only; no chart preparation is needed. A new capture requires an existing running application, backup configured and sufficient staging. Retrying publication requires a retained complete capture and working repository access, not running writers: leave runtime intent unchanged, including an intentional stop. Both use the request below. Ordinary capture resumes services before publication when run intent permits it; upload and verification do not intentionally extend the capture pause. For a final point followed by ordinary stop, use the atomic request in [Final capture and source stop](#final-capture-and-source-stop).
+
+The supported single-worker/RWO profile deliberately stops the HTTP service and native writers for a consistent capture: login, search and downloads are unavailable as well as intake. Captures are manual by default; enabling a schedule causes the same interruption. `backup.drainSeconds` (default 300) bounds draining, not total HTTP unavailability; native checks, database/file capture and resumption also take time. No fixed outage duration is guaranteed.
 
 ```bash
 REQUEST="manual-$(date -u +%Y%m%dT%H%M%SZ)"
