@@ -11,6 +11,7 @@ import (
 	corev1 "k8s.io/api/core/v1"
 	networkingv1 "k8s.io/api/networking/v1"
 	apierrors "k8s.io/apimachinery/pkg/api/errors"
+	"k8s.io/apimachinery/pkg/api/meta"
 	metav1 "k8s.io/apimachinery/pkg/apis/meta/v1"
 	"k8s.io/apimachinery/pkg/runtime"
 	"k8s.io/apimachinery/pkg/types"
@@ -274,17 +275,23 @@ func capturePod(a *api.PaperlessApplication) *corev1.Pod {
 }
 
 type lostResponseExecutor struct {
-	Status NativeStatus
-	Begins int
+	Status      NativeStatus
+	Begins      int
+	Acknowledge bool
+	Operations  []string
 }
 
 func (e *lostResponseExecutor) Exec(_ context.Context, _ *corev1.Pod, command []string) ([]byte, error) {
 	if command[len(command)-1] == "status" {
 		return json.Marshal(e.Status)
 	}
-	for _, arg := range command {
+	for i, arg := range command {
 		if arg == "begin-capture" {
 			e.Begins++
+			e.Operations = append(e.Operations, command[i+1])
+			if e.Acknowledge {
+				return nil, nil
+			}
 			return nil, errors.New("connection lost after admission")
 		}
 	}
@@ -961,5 +968,130 @@ func TestNewCaptureAfterIntactFailureReachesNativeAdmission(t *testing.T) {
 	}
 	if a.Status.Failure != "" || e.Begins != 1 {
 		t.Fatal("old intact receipt blocked native admission of the new request")
+	}
+}
+
+func readyCaptureFixture(t *testing.T) (*Reconciler, context.Context, *api.PaperlessApplication, *lostResponseExecutor) {
+	t.Helper()
+	r, ctx, a, _ := captureFixture(t)
+	a.Finalizers = []string{finalizer}
+	if err := r.Update(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	a.Status.Identity = &a.Spec.Identity
+	a.Status.Claims = &a.Spec.Claims
+	a.Status.PreparedVersion = desired(a)
+	a.Status.Version = desired(a)
+	condition(a, "Ready", metav1.ConditionTrue, "NativeReady", "Native gate and HTTP readiness succeeded")
+	if err := r.Status().Update(ctx, a); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Create(ctx, &corev1.ServiceAccount{ObjectMeta: metav1.ObjectMeta{Name: "paperless-native", Namespace: a.Namespace}}); err != nil {
+		t.Fatal(err)
+	}
+	d := &appsv1.Deployment{}
+	if err := r.Get(ctx, client.ObjectKey{Namespace: a.Namespace, Name: "paperless"}, d); err != nil {
+		t.Fatal(err)
+	}
+	d.Status = appsv1.DeploymentStatus{ObservedGeneration: d.Generation, Replicas: 1, UpdatedReplicas: 1, ReadyReplicas: 1}
+	if err := r.Status().Update(ctx, d); err != nil {
+		t.Fatal(err)
+	}
+	e := &lostResponseExecutor{Status: NativeStatus{Execution: "execution", Ready: true}}
+	r.Executor = e
+	return r, ctx, a, e
+}
+
+func reconcileCaptureReady(t *testing.T, r *Reconciler, ctx context.Context, a *api.PaperlessApplication, want metav1.ConditionStatus) {
+	t.Helper()
+	if _, err := r.Reconcile(ctx, ctrl.Request{NamespacedName: client.ObjectKeyFromObject(a)}); err != nil {
+		t.Fatal(err)
+	}
+	if err := r.Get(ctx, client.ObjectKeyFromObject(a), a); err != nil {
+		t.Fatal(err)
+	}
+	c := meta.FindStatusCondition(a.Status.Conditions, "Ready")
+	if c == nil || c.Status != want || c.ObservedGeneration != a.Generation {
+		t.Fatalf("Ready = %#v, want %s at generation %d (backup: %#v)", c, want, a.Generation, a.Status.Backup)
+	}
+	if a.Status.Failure != "" || !running(a) {
+		t.Fatalf("capture status changed application authority: %#v", a.Status)
+	}
+}
+
+func TestCaptureReadinessAcrossAdmissionResumptionAndPublication(t *testing.T) {
+	for _, acknowledge := range []bool{true, false} {
+		name := "acknowledged"
+		if !acknowledge {
+			name = "lost-acknowledgement"
+		}
+		t.Run(name, func(t *testing.T) {
+			r, ctx, a, e := readyCaptureFixture(t)
+			e.Acknowledge = acknowledge
+			a.Annotations = map[string]string{"paperless.bartl.sh/backup-request": "new"}
+			if err := r.Update(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			a.Status.Backup = api.BackupStatus{}
+			if err := r.Status().Update(ctx, a); err != nil {
+				t.Fatal(err)
+			}
+			reconcileCaptureReady(t, r, ctx, a, metav1.ConditionFalse)
+			operation := a.Status.Backup.CaptureOperation
+			if a.Status.Backup.Phase != "Admitting" || operation == "" || e.Begins != 0 {
+				t.Fatal("new admission did not persist one operation before native execution")
+			}
+			// Native observation is still Ready before begin-capture changes the gate.
+			reconcileCaptureReady(t, r, ctx, a, metav1.ConditionFalse)
+			wantPhase := "Capturing"
+			if !acknowledge {
+				wantPhase = "Admitting"
+			}
+			if a.Status.Backup.Phase != wantPhase || e.Begins != 1 || e.Operations[0] != operation {
+				t.Fatal("native admission changed operation or lost ambiguous outcome")
+			}
+			e.Status.Capture = &CaptureObservation{Operation: operation, Execution: "execution", State: "Capturing"}
+			reconcileCaptureReady(t, r, ctx, a, metav1.ConditionFalse)
+			if a.Status.Backup.Phase != "Capturing" || a.Status.Backup.CaptureOperation != operation || e.Begins != 1 {
+				t.Fatal("pending observation replayed or replaced native capture")
+			}
+			e.Status.Ready = false
+			e.Status.Capture.State = "Captured"
+			e.Status.Capture.CapturedAt = "2026-12-17T00:00:00Z"
+			e.Status.Capture.Path = "/staging/captures/" + operation
+			reconcileCaptureReady(t, r, ctx, a, metav1.ConditionFalse)
+			if a.Status.Backup.Phase != "Capturing" {
+				t.Fatal("capture completed before native resumption")
+			}
+			e.Status.Ready = true
+			e.Status.Capture.Resumed = true
+			reconcileCaptureReady(t, r, ctx, a, metav1.ConditionTrue)
+			if a.Status.Backup.Phase != "Captured" {
+				t.Fatal("resumed capture did not complete")
+			}
+			reconcileCaptureReady(t, r, ctx, a, metav1.ConditionTrue)
+			if a.Status.Backup.Phase != "Publishing" {
+				t.Fatal("protected capture did not proceed to publication")
+			}
+			reconcileCaptureReady(t, r, ctx, a, metav1.ConditionTrue)
+			job := &batchv1.Job{ObjectMeta: metav1.ObjectMeta{Name: a.Status.Backup.Publication.JobName, Namespace: a.Namespace}}
+			if err := r.Delete(ctx, job); err != nil {
+				t.Fatal(err)
+			}
+			reconcileCaptureReady(t, r, ctx, a, metav1.ConditionTrue)
+			if a.Status.Backup.Phase != "Failed" || a.Status.Backup.CaptureOperation != operation || e.Begins != 1 {
+				t.Fatal("publication failure lost protected capture or replayed native execution")
+			}
+			reconcileCaptureReady(t, r, ctx, a, metav1.ConditionTrue)
+		})
+	}
+}
+
+func TestIntactCaptureFailurePreservesNativeReadiness(t *testing.T) {
+	r, ctx, a, e := readyCaptureFixture(t)
+	e.Status.Capture = &CaptureObservation{Operation: "capture", Execution: "execution", State: "Failed", SourceIntact: true, Error: "staging unavailable"}
+	reconcileCaptureReady(t, r, ctx, a, metav1.ConditionTrue)
+	if a.Status.Backup.Phase != "Failed" {
+		t.Fatal("intact-source capture failure was not reported")
 	}
 }

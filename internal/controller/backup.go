@@ -61,6 +61,9 @@ func (r *Reconciler) backup(ctx context.Context, a *api.PaperlessApplication, p 
 	b := &a.Status.Backup
 	switch b.Phase {
 	case "Admitting", "Capturing":
+		if !completedCapture(a, st) && !intactCaptureFailure(a, st) {
+			condition(a, "Ready", metav1.ConditionFalse, "Capturing", "Waiting for native capture and resumption")
+		}
 		if !completedCapture(a, st) && !intactCaptureFailure(a, st) && (b.PodName != p.Name || b.PodUID != string(p.UID) || b.ContainerID != containerID(p) || b.Execution != st.Execution) {
 			return r.backupFailure(ctx, a, fmt.Errorf("capture execution changed; incomplete capture remains isolated"), true)
 		}
@@ -248,6 +251,7 @@ func (r *Reconciler) backup(ctx context.Context, a *api.PaperlessApplication, p 
 	b.Error = ""
 	b.Publication = nil
 	condition(a, "BackupFailed", metav1.ConditionFalse, "CaptureAdmitted", "One capture operation admitted")
+	condition(a, "Ready", metav1.ConditionFalse, "CaptureAdmitted", "One capture operation admitted")
 	return r.save(ctx, a)
 }
 
