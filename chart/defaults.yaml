@@ -1,5 +1,5 @@
 controller:
-  image: ghcr.io/bartlapp/bartl-paperless-controller@sha256:5c89bb30ef04e0f516731b276ecd2ef6e80a1caba4e2e08a94d4be6b1cb186ef
+  image: ghcr.io/bartlapp/bartl-paperless-controller@sha256:7e145ba34b3573a518998a46e6e2080501e9b803afd275f6220e92c286a331c5
   imagePullPolicy: IfNotPresent
 images:
   runtime330: ghcr.io/bartlapp/bartl-paperless-runtime@sha256:e2b3f5407c17575852a69508449a99cc5d823fe630b4f5ef457f74657b2a0fd6
