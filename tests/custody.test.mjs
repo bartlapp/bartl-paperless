@@ -145,7 +145,7 @@ test('complete application bindings, exact provider import, native formats and r
   f.connections(target);
   ok(f.run(recover[0]));
   f.validate();
-  const recoveryScript = recover[1] + '\n' + retrieve[0] + '\nfor INPUT in "' + '$' + '{REQUIRED_INPUTS[@]}"; do\n' + retrieve[2] + '\n' + retrieve[3] + '\ndone';
+  const recoveryScript = blocks(manual, 'Validate and retrieve required inputs')[0] + '\n' + retrieve[0] + '\nfor INPUT in "' + '$' + '{REQUIRED_INPUTS[@]}"; do\n' + retrieve[2] + '\n' + retrieve[3] + '\ndone';
   ok(f.run(recoveryScript));
   ok(f.run(recoveryScript));
   assert.equal(existsSync(join(target, 'protected/bootstrap/password')), false);
@@ -213,7 +213,7 @@ test('abandonment restores source destinations and cold rotation authenticates w
   mkdirSync(target, { recursive: true });
   f.env.INSTALL_DIR = target;
   f.connections(target);
-  const recovery = recover[0] + '\n' + recover[1] + '\n' + retrieve[0] +
+  const recovery = recover[0] + '\n' + blocks(manual, 'Validate and retrieve required inputs')[0] + '\n' + retrieve[0] +
     '\nfor INPUT in "${REQUIRED_INPUTS[@]}"; do\n' + retrieve[2] + '\n' + retrieve[3] + '\ndone';
   ok(f.run(recovery));
   f.env.INSTALL_DIR = f.install;

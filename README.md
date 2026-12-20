@@ -516,7 +516,9 @@ After selecting the replacement deployment, retarget this instance's retained ap
 )
 ```
 
-Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record), then [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retrieve-protected-inputs) with this operation's required set, selecting each name as `INPUT` for its source/destination and retrieval blocks:
+#### Validate and retrieve required inputs
+
+Use this shared block after any required replacement retargeting, or directly for an existing deployment without retargeting. Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record), then [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retrieve-protected-inputs) with this operation's required set, selecting each name as `INPUT` for its source/destination and retrieval blocks:
 
 ```bash
 INPUT_KEYS=(secret-key database-password)
@@ -667,6 +669,8 @@ Retain the selected administrator credentials through the installation's protect
 
 ### Verify useful behavior
 
+Starting condition: `PAPERLESS_URL` names the real HTTPS endpoint and an existing administrator login is available through the installation's protected channel. [Verify runtime state](#verify-runtime-state) derives the endpoint from `.spec.ingress.host` without rendering declarations or fetching runtime Secrets.
+
 First check Paperless's native **System Status** with the existing administrator account. Require database, Redis and Celery status `OK` before starting document acceptance. The authenticated native `GET /api/status/` exposes these as `database.status`, `tasks.redis_status` and `tasks.celery_status`; the same check is available in the application UI. Workload rollout and the package's gate/HTTP Ready condition alone do not establish dependency connectivity. If native health does not settle after the operation, retain its errors and diagnose them; do not restart companion components or repeat writes to conceal failure.
 
 Through real HTTPS, verify the installation's agreed useful behavior: local login or the selected OIDC login, document intake/processing, search and original download. Check the grants and workflows actually used by this installation. Verify fresh provider MFA where selected. [OIDC, MFA and token recovery](#oidc-mfa-and-token-recovery) lists the native reader permissions. The full synthetic-library matrix belongs to [package qualification](#maintainer-procedures-and-evidence), not every installation or restart.
@@ -746,7 +750,7 @@ For a running application with positive replicas, check a fresh provider login a
 In direnv-hooked Bash, enter the actual retained deployment directory; replacements use their nested `deployments/<deployment>` directory.
 
 ```bash
-cd "${WORK_DIR_ROOT:-$HOME/bartl}/acme/acme-installation/clusters/cluster-1/applications/paperless"
+cd /actual/path/to/customer-installation/clusters/cluster-1/applications/paperless
 ```
 
 At the next prompt, the direnv deployment context file (`.envrc`) has loaded this deployment's recorded cluster access, namespace, release and installation paths:
@@ -756,7 +760,7 @@ set -euo pipefail
 umask 077
 ```
 
-Context alone is sufficient for status inspection, capture/publication retry and native restart. These operations neither download a chart nor render declarations or recreate credentials.
+Load retained context for every operation below. Status inspection and native restart need no chart preparation; capture and publication retry also require the complete capture and repository access stated below. These operations neither download a chart nor render declarations or recreate credentials.
 
 ### Inspect an installed deployment
 
@@ -766,9 +770,9 @@ For status inspection of an application expected to exist:
 kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o yaml
 ```
 
-### Prepare a chart-backed operation
+### Reacquire the recorded chart
 
-Starting condition: retained context loaded. Use this preparation only before a Helm operation or configuration/connection rendering. Reacquire the recorded chart when absent and refresh declarations; restore protected files only when the selected operation needs them. This block creates no cluster resources or credentials:
+Starting condition: retained context loaded and the selected operation needs the chart. This block creates no cluster resources or credentials:
 
 ```bash
 if [ ! -d "$CHART" ]; then
@@ -778,6 +782,13 @@ if [ ! -d "$CHART" ]; then
   mv "$CHART_STAGE/bartl-paperless" "$CHART"
   rm -r "$CHART_STAGE"
 fi
+```
+
+### Prepare a chart-backed operation
+
+Starting condition: retained context loaded. If the chart is absent, first [reacquire the recorded chart](#reacquire-the-recorded-chart). Use this preparation only when the operation consumes connection declarations; for a Helm-only operation, reacquire the chart without rendering them. Restore protected files only when the selected operation needs them. This block creates no cluster resources or credentials:
+
+```bash
 helm template "$RELEASE" "$CHART" -n "$NS" -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --set-string renderMode=connections \
   --show-only templates/connections.yaml > "$INSTALL_DIR/paperless-connections.yaml"
@@ -785,47 +796,157 @@ PAPERLESS_URL=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.url' "$INSTA
 PAPERLESS_HOST=$(yq -er '.services[strenv(INSTANCE)].endpoints.https.hostname' "$INSTALL_DIR/paperless-connections.yaml")
 ```
 
-When configuration work needs missing application working files, use the required-set and shared retrieval blocks under [Recover working inputs on a replacement](#recover-working-inputs-on-a-replacement), without retargeting the existing deployment. Read current encrypted entries from their retained bindings; do not generate identity, reset bootstrap credentials or fetch runtime Secrets.
+When configuration work needs missing application working files, do not retarget the existing deployment. Run the shared [validation and required-input retrieval](#validate-and-retrieve-required-inputs), then return here. Standalone operators supply the same retained files under the existing `protected/` directory. Read current encrypted entries from their retained bindings; do not generate identity, reset bootstrap credentials or fetch runtime Secrets.
 
 ## Capture, publication and retry
 
-Load [retained context](#load-retained-context) only; no chart preparation is needed. A new capture requires an existing running application, backup configured and sufficient staging. Retrying publication requires a retained complete capture and working repository access, not running writers: leave runtime intent unchanged, including an intentional stop. Both use the request below. Ordinary capture resumes services before publication when run intent permits it; upload and verification do not intentionally extend the capture pause. For a final point followed by ordinary stop, use the atomic request in [Final capture and source stop](#final-capture-and-source-stop).
+Load [retained context](#load-retained-context) only; no chart preparation is needed. A new capture requires an existing running application, backup configured and sufficient staging. Retrying publication requires a retained complete capture and working repository access, not running writers: leave runtime intent unchanged, including an intentional stop. New capture and publication retry use the submission and observation below. Ordinary capture resumes services before publication when run intent permits it; upload and verification do not intentionally extend the capture pause. For a final point followed by ordinary stop, use the atomic request in [Final capture and source stop](#final-capture-and-source-stop).
 
 The supported single-worker/RWO profile deliberately stops the HTTP service and native writers for a consistent capture: login, search and downloads are unavailable as well as intake. Captures are manual by default; enabling a schedule causes the same interruption. `backup.drainSeconds` (default 300) bounds draining, not total HTTP unavailability; native checks, database/file capture and resumption also take time. No fixed outage duration is guaranteed.
 
+### Submit an ordinary capture
+
 ```bash
-REQUEST="manual-$(date -u +%Y%m%dT%H%M%SZ)"
+REQUEST="manual-$(openssl rand -hex 8)"
 kubectl --context "$KUBE_CONTEXT" -n "$NS" annotate paperlessapplication/paperless \
   "paperless.bartl.sh/backup-request=$REQUEST" --overwrite
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
-  --for="jsonpath={.status.backup.request}=$REQUEST" --timeout=10m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
-  --for=jsonpath='{.status.backup.phase}'=Published --timeout=6h -o json > "$INSTALL_DIR/backup-result.json"
-jq -e --arg request "$REQUEST" '.status.backup |
-  .request == $request and .phase == "Published" and (.snapshotID | test("^[a-f0-9]{64}$"))' "$INSTALL_DIR/backup-result.json"
 ```
 
-The receipt is the object that satisfied the publication wait. Do not replace it with a later `get`: a scheduled capture may already have advanced the live status. The request-ID check remains mandatory.
+Follow [Observe a backup request](#observe-a-backup-request).
 
-Require this request's Published result; inspect captureOperation, capturedAt, resumed, repositoryID, full snapshotID and publishedAt. BackupFailed is separate from application Ready. Publication restores and byte-checks a candidate before publishing the complete-tag point. The capture boundary is settled work: no active/reserved/scheduled tasks and empty queues, not interrupted-ingestion replay.
+### Observe a backup request
 
-A failed publication retains its complete capture. Correct the endpoint/credential/capacity issue and issue a new request; it retries that capture, not newer work. After success, request another capture for later work. A failed capture is not publishable. If writers were quiesced and native checks reconfirm an intact source after the read-only snapshot failed, ordinary run/stop remains usable and a new request may retry capture. Unresolved work, unconfirmed source integrity and incomplete native data transitions remain isolated; never purge queues or manually clear markers. Native Jobs have six-hour outer deadlines, detached capture a one-hour bound; timeout is not proof of termination.
+Starting condition: `REQUEST` is the unique identity submitted by an ordinary or final capture. The matching terminal observation is written to `backup-status.json`; an earlier `backup-result.json` is preserved until this request reaches Published with a valid snapshot ID.
+
+```bash
+if ! kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
+  --for="jsonpath={.status.backup.request}=$REQUEST" --timeout=10m; then
+  printf 'Request %s was not observed; inspect the application and annotation before retrying.\n' "$REQUEST" >&2
+  exit 1
+fi
+# jq stops after the first match; accept kubectl's resulting SIGPIPE (141) only when jq succeeds.
+set +e
+kubectl --context "$KUBE_CONTEXT" --request-timeout=6h -n "$NS" get paperlessapplication/paperless \
+  --watch --output-watch-events -o json |
+  jq -e -n --arg request "$REQUEST" '
+    first(inputs |
+      select(.object.status.backup.request == $request and
+        (.object.status.backup.phase == "Published" or .object.status.backup.phase == "Failed"))
+      | .object) // error("No terminal observation for request \($request)")' \
+    > "$INSTALL_DIR/backup-status.next.json"
+watch_status=("${PIPESTATUS[@]}")
+set -e
+if (( watch_status[1] != 0 || (watch_status[0] != 0 && watch_status[0] != 141) )); then
+  printf 'Request %s did not produce a usable terminal observation; inspect the application and actual Jobs/Pods before retrying.\n' "$REQUEST" >&2
+  exit 1
+fi
+mv "$INSTALL_DIR/backup-status.next.json" "$INSTALL_DIR/backup-status.json"
+if jq -e --arg request "$REQUEST" '.status.backup |
+  .request == $request and .phase == "Failed"' \
+  "$INSTALL_DIR/backup-status.json" >/dev/null; then
+  jq -r '.status.backup.error // "Backup request failed"' \
+    "$INSTALL_DIR/backup-status.json" >&2
+  exit 1
+fi
+jq -e --arg request "$REQUEST" '.status.backup |
+  .request == $request and .phase == "Published" and
+  (.snapshotID | test("^[a-f0-9]{64}$"))' \
+  "$INSTALL_DIR/backup-status.json" >/dev/null
+cp "$INSTALL_DIR/backup-status.json" "$INSTALL_DIR/backup-result.json"
+```
+
+Require this request's Published result; inspect captureOperation, capturedAt, resumed, repositoryID, full snapshotID and publishedAt. The observer checks request identity before writing `backup-result.json`; do not replace it with a later `get`. BackupFailed is separate from application Ready. Publication restores and byte-checks a candidate before publishing the complete-tag point. The capture boundary is settled work: no active/reserved/scheduled tasks and empty queues, not interrupted-ingestion replay.
+
+Publication retry is allowed only for a complete verified capture, including a complete capture whose later resumption or publication failed; an incomplete or uncertain capture is not publishable. Correct the owning [backup inputs](#external-backup-inputs) or [application credentials](#prepare-application-credentials-and-configuration), inspect staging with `kubectl --context "$KUBE_CONTEXT" -n "$NS" get pvc,pods`, and issue a new request; it retries that complete capture, not newer work. After success, request another capture for later work.
+
+If writers were quiesced and native checks reconfirm an intact source after the read-only snapshot failed, ordinary run/stop remains usable and a new request may retry capture. Unresolved work, unconfirmed source integrity and incomplete native data transitions remain isolated; never purge queues or manually clear markers. Native Jobs have six-hour outer deadlines and detached capture a one-hour bound. The observer retains the six-hour wait limit; expiry requires inspection of the same request and actual resources, not an automatic retry.
 
 Monitor staging, overdue/failed requests, capture age and required independent replication. Do not prune an active/retry capture or the last usable point. Old capture cleanup needs verified publication/protection and the customer's retention authorization.
 
+## Verify runtime state
+
+Starting condition: the application resource exists. This procedure only observes and verifies; it does not patch runtime intent. Read actual intent rather than inferring observed state from a request. A one-replica running check requires the real HTTPS route represented by `.spec.ingress.host`.
+
+```bash
+wait_or_inspect() {
+  if ! "$@"; then
+    kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication,pods,jobs,deployments,replicasets
+    printf 'Runtime state is unconfirmed; inspect actual resources before further action.\n' >&2
+    exit 1
+  fi
+}
+wait_until() {
+  local deadline="$1"
+  shift
+  local remaining=$((deadline - SECONDS))
+  if (( remaining <= 0 )); then
+    wait_or_inspect false  # force the common inspection path
+  fi
+  wait_or_inspect "$@" --timeout="${remaining}s"
+}
+
+RUNNING=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o jsonpath='{.spec.running}')
+REPLICAS=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o jsonpath='{.spec.replicas}')
+GENERATION=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o jsonpath='{.metadata.generation}')
+case "$RUNNING:$REPLICAS" in
+  false:*)
+    STOP_DEADLINE=$((SECONDS + 7 * 60 * 60))
+    wait_until "$STOP_DEADLINE" kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
+      --for=jsonpath='{.status.observedGeneration}'="$GENERATION"
+    wait_until "$STOP_DEADLINE" kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
+      --for=condition=Stopped
+    kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json | jq -e '.metadata.generation as $g |
+      .status.observedGeneration == $g and .status.state == "Stopped" and
+      any(.status.conditions[]; .type == "Stopped" and .status == "True" and .observedGeneration == $g)'
+    kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication,pods,jobs,deployments,replicasets
+    ;;
+  true:0)
+    RUNTIME_DEADLINE=$((SECONDS + 30 * 60))
+    wait_until "$RUNTIME_DEADLINE" kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
+      --for=jsonpath='{.status.observedGeneration}'="$GENERATION"
+    wait_until "$RUNTIME_DEADLINE" kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
+      --for=jsonpath='{.status.state}'=ApplicationStopped
+    kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json | jq -e '.metadata.generation as $g |
+      .status.observedGeneration == $g and
+      .status.state == "ApplicationStopped" and .status.replicas == 0'
+    kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout status deployment/paperless-db --timeout=10m
+    kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout status deployment/paperless-redis --timeout=10m
+    ;;
+  true:1)
+    RUNTIME_DEADLINE=$((SECONDS + 30 * 60))
+    wait_until "$RUNTIME_DEADLINE" kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
+      --for=jsonpath='{.status.observedGeneration}'="$GENERATION"
+    wait_until "$RUNTIME_DEADLINE" kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
+      --for=condition=Ready
+    kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o json | jq -e '.metadata.generation as $g |
+      .status.observedGeneration == $g and
+      any(.status.conditions[]; .type == "Ready" and .status == "True" and .observedGeneration == $g)'
+    PAPERLESS_HOST=$(kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o jsonpath='{.spec.ingress.host}')
+    PAPERLESS_URL="https://$PAPERLESS_HOST"
+    curl --fail --silent --show-error --output /dev/null "$PAPERLESS_URL"
+    ;;
+  *)
+    printf 'Unsupported runtime intent running=%s replicas=%s\n' "$RUNNING" "$REPLICAS" >&2
+    exit 1
+    ;;
+esac
+```
+
+For `false:*`, require no application, database, Redis or native-Job Pods, including terminating Pods. For `true:0`, require available dedicated PostgreSQL and Redis. For `true:1`, complete [native System Status and useful document acceptance](#verify-useful-behavior) through the derived endpoint. Shared/external OIDC and backup services are outside these checks. Any wait expiry leaves state unconfirmed; inspect the application and actual Pods/Jobs before further action.
+
 ## Apply changes to a running deployment
 
-Starting condition: a running, Ready deployment with capture/publication settled and no state-changing native work executing. Edit the intended retained configuration, then [prepare the chart-backed operation](#prepare-a-chart-backed-operation) to refresh declarations. Apply scheduling changes without changing run or routing intent:
+Starting condition: capture/publication is settled and no state-changing native work is executing. Edit the intended retained configuration, then [reacquire the recorded chart](#reacquire-the-recorded-chart). Apply static scheduling changes without changing run or routing intent:
 
 ```bash
 helm upgrade "$RELEASE" "$CHART" --server-side=false --kube-context "$KUBE_CONTEXT" -n "$NS" --reset-values -f "$VALUES" \
   --set-string deployment="$DEPLOYMENT" --wait=legacy --timeout=5m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless --for=condition=Ready --timeout=30m
+kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless -o yaml
 ```
 
-Client-side Helm updates patch static changes and removals against the previous release manifest, preserving runtime fields omitted from both. They do not repair unchanged out-of-band edits; restore supported direct edits explicitly before conflicting configuration changes. For a deliberately stopped deployment, use the same static Helm command and wait for Stopped rather than Ready; for an enabled zero-replica deployment, verify ApplicationStopped and available database/broker instead. Do not change package/native image selection in place.
+Confirm the edited field, then follow [Verify runtime state](#verify-runtime-state). Client-side Helm updates patch static changes and removals against the previous release manifest, preserving runtime fields omitted from both. They do not repair unchanged out-of-band edits; restore supported direct edits explicitly before conflicting configuration changes. Do not change package/native image selection in place.
 
-Use the dedicated version-transition and replacement procedures for those operations. Configuration changes do not repair failed state.
+Use [Recovery and replacement upgrade](#recovery-and-replacement-upgrade) for recovery, replacement and version transitions. Configuration changes do not repair failed state.
 
 ## Stop, start and restart
 
@@ -838,12 +959,9 @@ Whole-application stop withdraws access, finishes an explicitly requested or alr
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch paperlessapplication/paperless \
   --type=merge -p '{"spec":{"running":false}}'
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
-  --for=condition=Stopped --timeout=7h
-kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication,pods,jobs,deployments,replicasets
 ```
 
-Require no application, database, Redis or native-Job Pods, including terminating Pods. Requested zero replicas, a submitted stop or an unreachable API is not confirmed termination. Shared/external OIDC and backup services are outside this stop boundary. Interrupted native mutations remain failed across start and controller restart; preserve diagnostics and reconstruct an independent target.
+Follow [Verify runtime state](#verify-runtime-state), including its termination and timeout checks. Shared/external OIDC and backup services are outside this stop boundary. Interrupted native mutations remain failed across start and controller restart; preserve diagnostics and use [Recovery and replacement upgrade](#recovery-and-replacement-upgrade) to reconstruct an independent target.
 
 An already completed, bound lifecycle result is not an interrupted data transition. Stop retains that result before removing its Job; a later ordinary start consumes it through normal validation. Stop does not advance to another native step or start writers merely because completion arrived.
 
@@ -852,22 +970,29 @@ An already completed, bound lifecycle result is not an interrupted data transiti
 ```bash
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch paperlessapplication/paperless \
   --type=merge -p '{"spec":{"running":true}}'
-kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication/paperless
 ```
 
-Start preserves the selected replica count. With one replica, wait for Ready and [verify useful behavior](#verify-useful-behavior). With zero replicas only PostgreSQL and Redis run.
+Follow [Verify runtime state](#verify-runtime-state). Start preserves the selected replica count.
 
 ### Scale the application component
 
 The supported single-worker/RWO profile permits zero or one application replica. Zero stops the application container and its consumer, scheduler and worker, not its database/broker. Capture requires the application to be running so it can settle work through native controls.
 
+Select exactly one replica count:
+
 ```bash
-kubectl --context "$KUBE_CONTEXT" -n "$NS" scale paperlessapplication/paperless --replicas=0
-kubectl --context "$KUBE_CONTEXT" -n "$NS" get paperlessapplication,pods,deployments
-kubectl --context "$KUBE_CONTEXT" -n "$NS" scale paperlessapplication/paperless --replicas=1
+export REPLICAS=0  # select exactly one: 0 or 1
+case "$REPLICAS" in
+  0|1) ;;
+  *)
+    printf 'Unsupported replica count %s; expected 0 or 1\n' "$REPLICAS" >&2
+    exit 1
+    ;;
+esac
+kubectl --context "$KUBE_CONTEXT" -n "$NS" scale paperlessapplication/paperless --replicas="$REPLICAS"
 ```
 
-Scaling does not change `spec.running`; a whole-application stop wins over any replica count. `ApplicationStopped` is distinct from whole-application `Stopped`.
+Follow [Verify runtime state](#verify-runtime-state). Scaling does not change `spec.running`; a whole-application stop wins over any replica count. `ApplicationStopped` is distinct from whole-application `Stopped`.
 
 ### Restart an independent component
 
@@ -879,7 +1004,7 @@ kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout restart "deployment/$COMPONEN
 kubectl --context "$KUBE_CONTEXT" -n "$NS" rollout status "deployment/$COMPONENT" --timeout=10m
 ```
 
-A restart does not change runtime intent or bypass failed-state isolation. For a running application, require current-generation Ready, then [native System Status and useful document acceptance](#verify-useful-behavior). For a stopped application, require that it remains stopped. Do not interrupt an admitted capture or native transition as routine maintenance.
+Follow [Verify runtime state](#verify-runtime-state) for the actual runtime intent. A restart does not change runtime intent or bypass failed-state isolation. Do not interrupt an admitted capture or native transition as routine maintenance.
 
 Unavailable observation blocks dependent management work but does not revoke established execution. Ready becomes unconfirmed rather than certifying unapplied configuration. Stop remains unconfirmed until termination is observed. Invalid backup scheduling is reported separately without stopping healthy application execution; failed publication retains its capture and is not application failure.
 
@@ -952,15 +1077,14 @@ REQUEST="final-$(openssl rand -hex 8)"
 kubectl --context "$KUBE_CONTEXT" -n "$NS" patch paperlessapplication/paperless --type=merge \
   -p "$(jq -nc --arg request "$REQUEST" \
     '{metadata:{annotations:{"paperless.bartl.sh/backup-request":$request}},spec:{running:false}}')"
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
-  --for="jsonpath={.status.backup.request}=$REQUEST" --timeout=10m
-kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
-  --for=jsonpath='{.status.backup.phase}'=Published --timeout=6h -o json > "$INSTALL_DIR/backup-result.json"
+```
+
+Follow [Observe a backup request](#observe-a-backup-request) with this `REQUEST`, then require the final-point boundary:
+
+```bash
 jq -e --arg request "$REQUEST" '.status.backup |
-  .request == $request and .phase == "Published" and
-  .resumed != true and
-  (.captureOperation | length > 0) and
-  (.snapshotID | test("^[a-f0-9]{64}$"))' "$INSTALL_DIR/backup-result.json"
+  .request == $request and .resumed != true and
+  (.captureOperation | length > 0)' "$INSTALL_DIR/backup-result.json"
 ```
 
 Require this completed point and any required secondary protection. A publication failure retains the point and leaves ordinary stop intent intact. A new ordinary backup request can retry its publication while stopped; it must not start application writers. Failed or uncertain capture is not a usable point and remains visible. A completed backup does not create a separate startup lock.
