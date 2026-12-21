@@ -1678,7 +1678,7 @@ OUT="$OUT" bash build.sh
 
 ### Candidate custody and publication
 
-Both paths produce three OCI image directories, a digest-pinned chart, image-values.yaml, image digests and SHA256SUMS. For controller-only changes, the runtime directories contain independently retrieved unchanged images; do not retag or republish them. Retain these exact bytes and the source identity through the [candidate custody procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md#qualify-the-delivered-path), then qualify them without rebuilding or repackaging. Candidate upload and stable publication must both be authorized; that authorization may cover the whole sequence. Keep `BUILD_SCOPE` selected above for the following commands.
+Both paths produce three OCI image directories, a digest-pinned chart, image-values.yaml, image digests and SHA256SUMS. For controller-only changes, the runtime directories contain independently retrieved unchanged images; do not retag or republish them. Retain these exact bytes and the source identity through the [candidate custody procedure](https://github.com/bartlapp/bartl-app/blob/main/docs/application-contract.md#package-delivery-and-qualification-method), then qualify them without rebuilding or repackaging. Candidate upload and stable publication must both be authorized; that authorization may cover the whole sequence. Keep `BUILD_SCOPE` selected above for the following commands.
 
 Before qualification, make changed images retrievable by their pinned digests without publishing the stable chart. With authorized registry access in `REGISTRY_AUTH_FILE`, select an unused candidate tag derived from this build's controller digest. Upload runtimes only for the full build:
 
