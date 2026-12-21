@@ -14,7 +14,7 @@ New installations resolve the latest stable chart through Helm. Use the procedur
 
 The maintained package targets Paperless 3.3.1, PostgreSQL 17.6, Redis 8.2.1 and Restic 0.19.1 through API `paperless.bartl.sh/v1alpha2`. Updates replace the installation on independent storage; in-place package/native upgrades and predecessor Kubernetes-resource adoption are not supported. Format-2 complete database/file backups from Paperless **3.3.0 and 3.3.1** are supported inputs. The target automatically restores with the matching immutable runtime, then performs the native 3.3.0 → 3.3.1 transition when necessary. Both runtime digests ship in the selected chart. This transition updates the Tantivy search schema from 3 to 4; it is not a new Django database migration. Other source versions, downgrades and format-1 document exports are refused. Format-1 exports omit workflow execution history and cannot provide complete application-state recovery.
 
-Use the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-workstation.md#check-the-workstation) and a Linux amd64 single-node K3s profile with enforced NetworkPolicy, Traefik in kube-system and four ReadWriteOnce claims. Storage must support POSIX permissions, locks, atomic rename and fsync. Native setup needs root; ordinary services use UID 1000. One namespace holds one release named paperless and no unrelated workloads. The supported profile has one container, one Celery worker/thread and local-path storage, not HA or multi-node RWO placement. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies this profile.
+Use the [operator tools](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#check-the-workstation) and a Linux amd64 single-node K3s profile with enforced NetworkPolicy, Traefik in kube-system and four ReadWriteOnce claims. Storage must support POSIX permissions, locks, atomic rename and fsync. Native setup needs root; ordinary services use UID 1000. One namespace holds one release named paperless and no unrelated workloads. The supported profile has one container, one Celery worker/thread and local-path storage, not HA or multi-node RWO placement. [Base](https://github.com/bartlapp/base-k3s/blob/main/README.md) supplies this profile.
 
 Supply its existing version-1 installation record, complete cluster/resource references and retained access. HTTPS consumes a prepared namespace-local Kubernetes TLS Secret; the chart does not issue certificates. API/browser intake and native metadata-assignment workflows are covered. Mail polling, remote OCR/AI, custom scripts and external-effect workflows need separate qualification. Do not override DJANGO_SETTINGS_MODULE or the controller-owned database/broker/concurrency topology.
 
@@ -22,7 +22,7 @@ Before relying on the service, agree interruption/data loss, source retirement, 
 
 ## Select cluster access and obtain the release
 
-Use direnv-hooked Bash with the installation's existing `WORK_DIR`, `VALUES`, `CLUSTER_ID` and `KUBE_CONTEXT`. Enter its selected cluster directory; do not select another cluster for this service. For an equivalent externally supplied K3s cluster, use [supplied cluster access](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#use-supplied-cluster-access); no Hetzner machine records are required.
+Use direnv-hooked Bash with the installation's existing `WORK_DIR`, `VALUES`, `CLUSTER_ID` and `KUBE_CONTEXT`. Enter its selected cluster directory; do not select another cluster for this service. For an equivalent externally supplied K3s cluster, use [supplied cluster access](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#use-supplied-cluster-access); no Hetzner machine records are required.
 
 ```bash
 cd "$WORK_DIR/clusters/$CLUSTER_ID"
@@ -209,9 +209,9 @@ fi
 export INPUT_ENTRY SECRET_FORMAT
 ```
 
-Follow [Retain a protected input](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-protected-input), skipping its interactive selection block. Validate all bindings before use. For genuinely new application keys/passwords, follow [Generate a genuinely new secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#generate-a-genuinely-new-secret) with the selected hex format. Existing entries are retrieved, never regenerated; existing supplied files use [Import an existing protected file](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#import-an-existing-protected-file). Provider-issued OIDC secrets use [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-supplied-secret), not generation.
+Follow [Retain a protected input](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-protected-input), skipping its interactive selection block. Validate all bindings before use. For genuinely new application keys/passwords, follow [Generate a genuinely new secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#generate-a-genuinely-new-secret) with the selected hex format. Existing entries are retrieved, never regenerated; existing supplied files use [Import an existing protected file](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#import-an-existing-protected-file). Provider-issued OIDC secrets use [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-supplied-secret), not generation.
 
-After encrypted readback succeeds, use [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retrieve-protected-inputs), preserving this required set and selecting each name as `INPUT` for its source/destination and retrieval blocks:
+After encrypted readback succeeds, use [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retrieve-protected-inputs), preserving this required set and selecting each name as `INPUT` for its source/destination and retrieval blocks:
 
 ```bash
 INPUT_KEYS=(secret-key database-password bootstrap-password)
@@ -373,7 +373,7 @@ INPUT_VALUE=$(printf 'header = "Authorization: Bearer %s"\n' "$TOKEN" |
 unset TOKEN
 ```
 
-With `pass`, now run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-supplied-secret) with this `INPUT_ID` and unexported `INPUT_VALUE`; it compares an existing entry and refuses mismatches without mutating the provider. Then retrieve `INPUT="$INPUT_ID"` through shared retrieval into the recorded working file. Without `pass`, compare or publish the supplied bytes directly:
+With `pass`, now run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-supplied-secret) with this `INPUT_ID` and unexported `INPUT_VALUE`; it compares an existing entry and refuses mismatches without mutating the provider. Then retrieve `INPUT="$INPUT_ID"` through shared retrieval into the recorded working file. Without `pass`, compare or publish the supplied bytes directly:
 
 ```bash
 (
@@ -518,7 +518,7 @@ After selecting the replacement deployment, retarget this instance's retained ap
 
 #### Validate and retrieve required inputs
 
-Use this shared block after any required replacement retargeting, or directly for an existing deployment without retargeting. Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record), then [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retrieve-protected-inputs) with this operation's required set, selecting each name as `INPUT` for its source/destination and retrieval blocks:
+Use this shared block after any required replacement retargeting, or directly for an existing deployment without retargeting. Run the shared [installation validator](https://github.com/bartlapp/bartl-app#validate-an-installation-record), then [Retrieve protected inputs](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retrieve-protected-inputs) with this operation's required set, selecting each name as `INPUT` for its source/destination and retrieval blocks:
 
 ```bash
 INPUT_KEYS=(secret-key database-password)
@@ -726,7 +726,7 @@ export INPUT_ENTRY
 yq -i '.protectedInputs[strenv(INPUT_ID)].credential.passEntry = strenv(INPUT_ENTRY)' "$VALUES"
 ```
 
-Run shared binding validation. Supply the actual new provider value in unexported `INPUT_VALUE`: for composed Keycloak follow [Authenticate for a Keycloak secret read](#authenticate-for-a-keycloak-secret-read) and its GET-only extraction handoff; for another provider, unset `INPUT_VALUE` before assigning its native secret-read result. Then run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-access.md#retain-a-supplied-secret). Retain the old working file until encrypted readback succeeds. Then remove only that disposable OIDC working file and retrieve `INPUT="$INPUT_ID"` to the recorded destination; recovery retargets that destination when replacing a deployment. Remove `CLIENT_WORK` after successful retrieval when the Keycloak handoff created it. Standalone operators supply and independently retain the actual new provider secret at the same working path.
+Run shared binding validation. Supply the actual new provider value in unexported `INPUT_VALUE`: for composed Keycloak follow [Authenticate for a Keycloak secret read](#authenticate-for-a-keycloak-secret-read) and its GET-only extraction handoff; for another provider, unset `INPUT_VALUE` before assigning its native secret-read result. Then run [Retain a supplied secret](https://github.com/bartlapp/bartl-app/blob/main/docs/operator-manual.md#retain-a-supplied-secret). Retain the old working file until encrypted readback succeeds. Then remove only that disposable OIDC working file and retrieve `INPUT="$INPUT_ID"` to the recorded destination; recovery retargets that destination when replacing a deployment. Remove `CLIENT_WORK` after successful retrieval when the Keycloak handoff created it. Standalone operators supply and independently retain the actual new provider secret at the same working path.
 
 [Prepare the chart-backed operation](#prepare-a-chart-backed-operation), then run [Render configuration](#render-configuration). Apply it without starting an intentionally stopped instance:
 

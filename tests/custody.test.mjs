@@ -11,7 +11,7 @@ const root = resolve(dirname(fileURLToPath(import.meta.url)), '..');
 const instance = basename(root).replace('bartl-', '');
 const manual = readFileSync(join(root, 'README.md'), 'utf8');
 const sharedRoot = resolve(root, '../bartl-app');
-const shared = readFileSync(join(sharedRoot, 'docs/installation-access.md'), 'utf8');
+const shared = readFileSync(join(sharedRoot, 'docs/operator-manual.md'), 'utf8');
 function blocks(source, title) {
   const lines = source.split('\n');
   const start = lines.findIndex(line => /^#+ /.test(line) && line.replace(/^#+ /, '') === title);
