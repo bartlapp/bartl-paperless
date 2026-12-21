@@ -1543,7 +1543,7 @@ Unknown selected-service fields fail, including obsolete `tls`, `running`, `repl
 
 Render declarations to inspect effective endpoints, dependency requests, credential bindings and claims, including hostname and TLS binding with ingress disabled. Refresh derived bindings when inputs change. Render the configuration environment separately and add protected values locally, never to `VALUES`.
 
-Use the [Paperless release record](https://github.com/bartlapp/bartl-paperless/releases) matching the selected chart for exact artifacts, qualified behavior and limits. The [reference installation](https://github.com/bartlapp/bartl-app/blob/main/records/reference-installation/README.md) records coordinated multi-application qualification separately; it is not required for standalone operation.
+Use the [Paperless release record](https://github.com/bartlapp/bartl-paperless/releases) matching the selected chart for exact artifacts, qualified behavior and limits. The [integration tests](https://github.com/bartlapp/bartl-app/blob/main/tests/integration/README.md) exercise combinations of packages and are not required for standalone operation.
 
 ## Maintainer procedures and evidence
 
@@ -1643,7 +1643,7 @@ node tests/check-library.mjs baseline /protected/library-inputs.json
 node tests/check-library.mjs verify /protected/library-inputs.json
 ```
 
-Only synthetic documents with titles beginning `Synthetic ` are allowed. Inputs contain `url`, `tokensFile` (admin/reader/denied test-role tokens), `expectedFile`, `fixturesDir`, `files` (route/file with optional actor/deniedActors), `searches` (query/ids with optional actor) and `readOnlyDocument`. Include required versions/renditions. Baseline precedes capture; verify follows each transition with recovered credentials. Keep inputs, tokens, expected state and raw output outside Git; retain exact artifacts, concise results and material limits in the existing release/integration record.
+Only synthetic documents with titles beginning `Synthetic ` are allowed. Inputs contain `url`, `tokensFile` (admin/reader/denied test-role tokens), `expectedFile`, `fixturesDir`, `files` (route/file with optional actor/deniedActors), `searches` (query/ids with optional actor) and `readOnlyDocument`. Include required versions/renditions. Baseline precedes capture; verify follows each transition with recovered credentials. Keep inputs, tokens, expected state and raw output outside Git; retain exact artifacts, concise results and material limits [with the release](https://github.com/bartlapp/bartl-app/blob/main/docs/how-to-bartlize.md#keep-the-evidence-with-the-release).
 
 ## Building and publishing
 
