@@ -289,21 +289,13 @@ test("invalid Published snapshot IDs leave a diagnosis, not a new receipt", asyn
   }
 });
 
-test("another observer cannot write the same receipts; interruption reaps the active watch", async (t) => {
+test("interruption reaps the active watch without replacing either retained file", async (t) => {
   const f = fixture(t);
   const active = f.run({ quiet: true });
   try {
     for (let i = 0; i < 100 && !existsSync(active.pidFile); i++)
       await delay(10);
     assert.ok(existsSync(active.pidFile), "first watch did not start");
-    const other = f.run({ events: [published] });
-    const result = await other.done;
-    returned(result);
-    assert.notEqual(result.code, 0);
-    assert.match(result.stderr, /observation lock/);
-    assert.equal(existsSync(other.pidFile), false);
-    assert.equal(f.receipt(), prior);
-    assert.equal(f.status(), previousStatus);
   } finally {
     active.signal("SIGTERM");
     const result = await active.done;
@@ -314,5 +306,7 @@ test("another observer cannot write the same receipts; interruption reaps the ac
     );
   }
   reaped(active.pidFile);
+  assert.equal(f.receipt(), prior);
+  assert.equal(f.status(), previousStatus);
   f.clean();
 });

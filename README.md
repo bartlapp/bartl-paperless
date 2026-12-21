@@ -700,18 +700,14 @@ Starting condition: `REQUEST` is the unique identity submitted by an ordinary or
 (
   set -euo pipefail
   : "${REQUEST:?Set REQUEST to the submitted backup request}"
-  stage="$INSTALL_DIR/.backup-observe"
-  if ! mkdir "$stage"; then
-    printf 'Cannot acquire the observation lock at %s. If left by an interrupted shell, verify no observer is active before removing it.\n' "$stage" >&2
-    exit 1
-  fi
+  stage=$(mktemp -d "$INSTALL_DIR/.backup-observe.XXXXXXXX")
   watch_pid=
   cleanup() {
     if [[ -n "$watch_pid" ]]; then
       kill "$watch_pid" 2>/dev/null || :
       wait "$watch_pid" 2>/dev/null || :
     fi
-    rm -f "$stage/terminal.json" "$stage/result.json"
+    rm -f "$stage/status.json" "$stage/result.json"
     rmdir "$stage"
   }
   trap cleanup EXIT
@@ -736,7 +732,7 @@ Starting condition: `REQUEST` is the unique identity submitted by an ordinary or
       select(.status.backup.request == $request and
         (.status.backup.phase == "Published" or .status.backup.phase == "Failed")))
     // error("No terminal observation for request \($request)")' \
-    <&"$watch_fd" >"$stage/terminal.json" || observation_status=$?
+    <&"$watch_fd" >"$stage/status.json" || observation_status=$?
 
   # Stop and reap the watch ourselves; a quiet server need not send another event.
   # Keep the read descriptor open until then so closing jq cannot cause SIGPIPE.
@@ -751,19 +747,18 @@ Starting condition: `REQUEST` is the unique identity submitted by an ordinary or
     exit 1
   fi
 
-  mv -f "$stage/terminal.json" "$INSTALL_DIR/backup-status.json"
-  phase=$(jq -er '.status.backup.phase' "$INSTALL_DIR/backup-status.json")
-  if [[ "$phase" == Failed ]]; then
-    jq -r '.status.backup.error // "Backup request failed"' "$INSTALL_DIR/backup-status.json" >&2
-    exit 1
-  fi
-  if ! jq -e --arg request "$REQUEST" '.status.backup |
+  if jq -e --arg request "$REQUEST" '.status.backup |
     .request == $request and .phase == "Published" and
-    (.snapshotID | strings | test("\\A[a-f0-9]{64}\\z"))' "$INSTALL_DIR/backup-status.json" >/dev/null; then
-    printf 'Request %s reports Published with an invalid snapshot ID; inspect backup-status.json.\n' "$REQUEST" >&2
-    exit 1
+    (.snapshotID | strings | test("\\A[a-f0-9]{64}\\z"))' "$stage/status.json" >/dev/null; then
+    cp "$stage/status.json" "$stage/result.json"
+  else
+    jq -r --arg request "$REQUEST" '.status.backup |
+      if .phase == "Failed" then .error // "Backup request failed"
+      else "Request \($request) reports Published with an invalid snapshot ID; inspect backup-status.json." end' \
+      "$stage/status.json" >&2
   fi
-  cp "$INSTALL_DIR/backup-status.json" "$stage/result.json"
+  mv -f "$stage/status.json" "$INSTALL_DIR/backup-status.json"
+  [[ -f "$stage/result.json" ]] || exit 1
   mv -f "$stage/result.json" "$INSTALL_DIR/backup-result.json"
 )
 ```
