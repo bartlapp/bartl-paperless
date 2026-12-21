@@ -694,43 +694,78 @@ Follow [Observe a backup request](#observe-a-backup-request).
 
 ### Observe a backup request
 
-Starting condition: `REQUEST` is the unique identity submitted by an ordinary or final capture. The matching terminal observation is written to `backup-status.json`; an earlier `backup-result.json` is preserved until this request reaches Published with a valid snapshot ID.
+Starting condition: `REQUEST` is the unique identity submitted by an ordinary or final capture. Run this block in Bash 5. It records the matching terminal observation in `backup-status.json` and replaces `backup-result.json` only if that request is Published with a valid snapshot ID.
 
 ```bash
-if ! kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
-  --for="jsonpath={.status.backup.request}=$REQUEST" --timeout=10m; then
-  printf 'Request %s was not observed; inspect the application and annotation before retrying.\n' "$REQUEST" >&2
-  exit 1
-fi
-# jq stops after the first match; accept kubectl's resulting SIGPIPE (141) only when jq succeeds.
-set +e
-kubectl --context "$KUBE_CONTEXT" --request-timeout=6h -n "$NS" get paperlessapplication/paperless \
-  --watch --output-watch-events -o json |
-  jq -e -n --arg request "$REQUEST" '
+(
+  set -euo pipefail
+  : "${REQUEST:?Set REQUEST to the submitted backup request}"
+  stage="$INSTALL_DIR/.backup-observe"
+  if ! mkdir "$stage"; then
+    printf 'Cannot acquire the observation lock at %s. If left by an interrupted shell, verify no observer is active before removing it.\n' "$stage" >&2
+    exit 1
+  fi
+  watch_pid=
+  cleanup() {
+    if [[ -n "$watch_pid" ]]; then
+      kill "$watch_pid" 2>/dev/null || :
+      wait "$watch_pid" 2>/dev/null || :
+    fi
+    rm -f "$stage/terminal.json" "$stage/result.json"
+    rmdir "$stage"
+  }
+  trap cleanup EXIT
+  trap 'exit 130' INT
+  trap 'exit 143' TERM
+  trap 'exit 129' HUP
+
+  if ! kubectl --context "$KUBE_CONTEXT" -n "$NS" wait paperlessapplication/paperless \
+    --for="jsonpath={.status.backup.request}=$REQUEST" --timeout=10m; then
+    printf 'Request %s was not observed; inspect the application and annotation before retrying.\n' "$REQUEST" >&2
+    exit 1
+  fi
+
+  exec {watch_fd}< <(exec kubectl --context "$KUBE_CONTEXT" --request-timeout=6h -n "$NS" \
+    get paperlessapplication/paperless --watch --output-watch-events -o json)
+  watch_pid=$!
+  observation_status=0
+  jq -en --arg request "$REQUEST" '
     first(inputs |
-      select(.object.status.backup.request == $request and
-        (.object.status.backup.phase == "Published" or .object.status.backup.phase == "Failed"))
-      | .object) // error("No terminal observation for request \($request)")' \
-    > "$INSTALL_DIR/backup-status.next.json"
-watch_status=("${PIPESTATUS[@]}")
-set -e
-if (( watch_status[1] != 0 || (watch_status[0] != 0 && watch_status[0] != 141) )); then
-  printf 'Request %s did not produce a usable terminal observation; inspect the application and actual Jobs/Pods before retrying.\n' "$REQUEST" >&2
-  exit 1
-fi
-mv "$INSTALL_DIR/backup-status.next.json" "$INSTALL_DIR/backup-status.json"
-if jq -e --arg request "$REQUEST" '.status.backup |
-  .request == $request and .phase == "Failed"' \
-  "$INSTALL_DIR/backup-status.json" >/dev/null; then
-  jq -r '.status.backup.error // "Backup request failed"' \
-    "$INSTALL_DIR/backup-status.json" >&2
-  exit 1
-fi
-jq -e --arg request "$REQUEST" '.status.backup |
-  .request == $request and .phase == "Published" and
-  (.snapshotID | test("^[a-f0-9]{64}$"))' \
-  "$INSTALL_DIR/backup-status.json" >/dev/null
-cp "$INSTALL_DIR/backup-status.json" "$INSTALL_DIR/backup-result.json"
+      if .type == "ERROR" then error(.object.message // "Kubernetes watch error") else . end |
+      .object |
+      select(.status.backup.request == $request and
+        (.status.backup.phase == "Published" or .status.backup.phase == "Failed")))
+    // error("No terminal observation for request \($request)")' \
+    <&"$watch_fd" >"$stage/terminal.json" || observation_status=$?
+
+  # Stop and reap the watch ourselves; a quiet server need not send another event.
+  # Keep the read descriptor open until then so closing jq cannot cause SIGPIPE.
+  signal_status=0
+  kill "$watch_pid" 2>/dev/null || signal_status=$?
+  watch_status=0
+  wait "$watch_pid" || watch_status=$?
+  watch_pid=
+  exec {watch_fd}<&-
+  if (( observation_status != 0 || (watch_status != 0 && (watch_status != 143 || signal_status != 0)) )); then
+    printf 'Request %s did not produce a usable terminal observation; inspect the application and actual Jobs/Pods before retrying.\n' "$REQUEST" >&2
+    exit 1
+  fi
+
+  mv -f "$stage/terminal.json" "$INSTALL_DIR/backup-status.json"
+  phase=$(jq -er '.status.backup.phase' "$INSTALL_DIR/backup-status.json")
+  if [[ "$phase" == Failed ]]; then
+    jq -r '.status.backup.error // "Backup request failed"' "$INSTALL_DIR/backup-status.json" >&2
+    exit 1
+  fi
+  if ! jq -e --arg request "$REQUEST" '.status.backup |
+    .request == $request and .phase == "Published" and
+    (.snapshotID | strings | test("\\A[a-f0-9]{64}\\z"))' "$INSTALL_DIR/backup-status.json" >/dev/null; then
+    printf 'Request %s reports Published with an invalid snapshot ID; inspect backup-status.json.\n' "$REQUEST" >&2
+    exit 1
+  fi
+  cp "$INSTALL_DIR/backup-status.json" "$stage/result.json"
+  mv -f "$stage/result.json" "$INSTALL_DIR/backup-result.json"
+)
 ```
 
 Require `Published` for this request. Inspect `captureOperation`, `capturedAt`, `resumed`, `repositoryID`, the full `snapshotID` and `publishedAt`. Keep the request-matched `backup-result.json`; do not replace it with a later `get`. Publication restores and byte-checks the candidate before marking the point complete. `BackupFailed` is separate from application Ready.
