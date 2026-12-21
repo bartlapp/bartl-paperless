@@ -54,6 +54,7 @@ if (args.includes('wait')) {
 }
 assert.deepEqual(args, [...scope, '--request-timeout=6h', ...target,
   'get', resource, '--watch', '--output-watch-events', '-o', 'json']);
+if (plan.termExit) process.on('SIGTERM', () => process.exit(plan.termExit));
 writeFileSync(process.env.WATCH_PID, String(process.pid));
 if (plan.raw) writeSync(1, plan.raw);
 for (const event of plan.events ?? []) writeSync(1, JSON.stringify(event, null, 2) + '\\n');
@@ -169,9 +170,9 @@ function reaped(pidFile) {
   );
 }
 
-test("one complete Published event on a quiet stream returns and reaps kubectl", async (t) => {
+test("one complete Published event on a quiet watch that exits 1 on TERM", async (t) => {
   const f = fixture(t);
-  const watch = f.run({ events: [published], quiet: true });
+  const watch = f.run({ events: [published], quiet: true, termExit: 1 });
   const result = await watch.done;
   returned(result);
   t.diagnostic(`quiet watch returned in ${result.elapsed} ms`);
@@ -232,7 +233,7 @@ test("unusable observations do not replace either retained file", async (t) => {
     ],
     [
       "kubectl failure after a terminal event",
-      { events: [published], watchExit: 27, drain: true },
+      { events: [published], watchExit: 1, drain: true },
       /did not produce a usable terminal observation/,
     ],
     [

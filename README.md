@@ -704,7 +704,7 @@ Starting condition: `REQUEST` is the unique identity submitted by an ordinary or
   watch_pid=
   cleanup() {
     if [[ -n "$watch_pid" ]]; then
-      kill "$watch_pid" 2>/dev/null || :
+      kill -KILL "$watch_pid" 2>/dev/null || :
       wait "$watch_pid" 2>/dev/null || :
     fi
     rm -f "$stage/status.json" "$stage/result.json"
@@ -734,15 +734,15 @@ Starting condition: `REQUEST` is the unique identity submitted by an ordinary or
     // error("No terminal observation for request \($request)")' \
     <&"$watch_fd" >"$stage/status.json" || observation_status=$?
 
-  # Stop and reap the watch ourselves; a quiet server need not send another event.
-  # Keep the read descriptor open until then so closing jq cannot cause SIGPIPE.
+  # Kill only our read-only watch; kubectl can report TERM as a watch failure.
+  # Keep the read descriptor open until it is reaped to avoid SIGPIPE.
   signal_status=0
-  kill "$watch_pid" 2>/dev/null || signal_status=$?
+  kill -KILL "$watch_pid" 2>/dev/null || signal_status=$?
   watch_status=0
-  wait "$watch_pid" || watch_status=$?
+  wait "$watch_pid" 2>/dev/null || watch_status=$?
   watch_pid=
   exec {watch_fd}<&-
-  if (( observation_status != 0 || (watch_status != 0 && (watch_status != 143 || signal_status != 0)) )); then
+  if (( observation_status != 0 || (watch_status != 0 && (watch_status != 137 || signal_status != 0)) )); then
     printf 'Request %s did not produce a usable terminal observation; inspect the application and actual Jobs/Pods before retrying.\n' "$REQUEST" >&2
     exit 1
   fi
