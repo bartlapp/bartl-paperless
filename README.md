@@ -1477,7 +1477,7 @@ Stop on missing bindings or mismatched files; do not overwrite them. Keep the or
 
 A restored point reflects records and security state at capture. Later deletions, holds, restrictions or identity changes are not in its audit history; a revoked or rotated token can become valid again. After reconstruction in isolation, the responsible person checks independently surviving approvals, disposal records, correspondence or newer evidence and applies corrections through native administration before affected use resumes. This review is not a second technical startup authorization and does not apply to ordinary restart or scheduled capture.
 
-If evidence is insufficient, keep affected access and processing closed and resolve the exception with the named records owner. Record the outcome and unresolved restrictions under the [installation contract's record-ownership rules](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-contract.md#authoritative-records-and-scope), referencing protected evidence as needed. Use existing evidence; create a new decision file only for a demonstrated gap.
+If evidence is insufficient, keep affected access and processing closed and resolve the exception with the named records owner. Record the outcome and unresolved restrictions under the [installation contract's record-ownership rules](https://github.com/bartlapp/bartl-app/blob/main/docs/installation-contract.md#what-must-we-remember), referencing protected evidence as needed. Use existing evidence; create a new decision file only for a demonstrated gap.
 
 ## Remove the release
 
